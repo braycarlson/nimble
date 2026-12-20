@@ -1,7 +1,9 @@
 const std = @import("std");
 
+const Copy = @import("copy.zig");
 const evdev = @import("evdev.zig");
 const time = @import("time.zig");
+const Touchpad = @import("touchpad.zig");
 const uinput = @import("uinput.zig");
 
 const assert = std.debug.assert;
@@ -62,17 +64,114 @@ pub const Order = struct {
     }
 };
 
+pub const Axis = struct {
+    minimum: i32,
+    maximum: i32,
+    value: i32,
+
+    pub fn is_valid(axis: *const Axis) bool {
+        return axis.minimum < axis.maximum;
+    }
+};
+
+pub const Absolute = struct {
+    x: Axis,
+    y: Axis,
+
+    pub fn of(fd: posix.fd_t) ?Absolute {
+        assert(fd >= 0);
+
+        const x = evdev.abs_info(fd, evdev.ABS_X) catch return null;
+        const y = evdev.abs_info(fd, evdev.ABS_Y) catch return null;
+
+        const result = Absolute{
+            .x = .{ .minimum = x.minimum, .maximum = x.maximum, .value = x.value },
+            .y = .{ .minimum = y.minimum, .maximum = y.maximum, .value = y.value },
+        };
+
+        if (!result.x.is_valid()) return null;
+        if (!result.y.is_valid()) return null;
+        return result;
+    }
+
+    pub fn read(absolute: *Absolute, fd: posix.fd_t) void {
+        assert(fd >= 0);
+
+        const x = evdev.abs_info(fd, evdev.ABS_X) catch return;
+        const y = evdev.abs_info(fd, evdev.ABS_Y) catch return;
+
+        absolute.x.value = x.value;
+        absolute.y.value = y.value;
+
+        assert(absolute.x.is_valid());
+        assert(absolute.y.is_valid());
+    }
+
+    pub fn track(absolute: *Absolute, raw: *const evdev.Event) bool {
+        assert(raw.type == evdev.EV_ABS);
+        assert(absolute.x.is_valid());
+        assert(absolute.y.is_valid());
+
+        switch (raw.code) {
+            evdev.ABS_X => absolute.x.value = raw.value,
+            evdev.ABS_Y => absolute.y.value = raw.value,
+            else => return false,
+        }
+
+        return true;
+    }
+};
+
+pub const Pointer = union(enum) {
+    relative,
+    absolute: Absolute,
+    touchpad: Touchpad,
+    touchscreen: Absolute,
+    pen: Absolute,
+
+    pub fn copy_kind(pointer: *const Pointer, kind: Kind) uinput.Kind {
+        assert(kind != .other);
+
+        if (kind == .keyboard) return .keyboard;
+
+        return switch (pointer.*) {
+            .relative, .absolute => .mouse,
+            .touchpad => .touchpad,
+            .touchscreen => .touchscreen,
+            .pen => .pen,
+        };
+    }
+};
+
+const Capabilities = struct {
+    keys: [evdev.KEY_BYTES]u8 = @splat(0),
+    rels: [evdev.REL_BYTES]u8 = @splat(0),
+    absolutes: [evdev.ABS_BYTES]u8 = @splat(0),
+    properties: [evdev.PROP_BYTES]u8 = @splat(0),
+    bus: u16 = 0,
+};
+
 pub const Device = struct {
     fd: posix.fd_t = -1,
     kind: Kind = .other,
+    pointer: Pointer = .relative,
     origin: Origin = .direct,
     grabbed: bool = false,
     virtual: bool = false,
     relay: bool = false,
     stamp_ms: i64 = 0,
     pid: u32 = 0,
+    held: u64 = 0,
+    copy: Copy = .{},
     path: [path_bytes_max]u8 = @splat(0),
     path_len: u16 = 0,
+
+    const held_first: u16 = evdev.BTN_MOUSE;
+    const held_last: u16 = evdev.BTN_WHEEL - 1;
+
+    comptime {
+        assert(held_last - held_first + 1 == 64);
+    }
 
     pub fn is_open(device: *const Device) bool {
         return device.fd >= 0;
@@ -87,18 +186,74 @@ pub const Device = struct {
     pub fn order(device: *const Device) Order {
         return Order{ .stamp_ms = device.stamp_ms, .pid = device.pid };
     }
+
+    pub fn track_held(device: *Device, raw: *const evdev.Event) void {
+        assert(raw.type == evdev.EV_KEY);
+
+        if (raw.code < held_first) return;
+        if (raw.code > held_last) return;
+
+        const bit = @as(u64, 1) << @intCast(raw.code - held_first);
+
+        if (raw.value == evdev.value_up) device.held &= ~bit else device.held |= bit;
+    }
+
+    pub fn is_idle(device: *const Device) bool {
+        return device.held == 0;
+    }
+
+    pub fn resync(device: *Device) void {
+        assert(device.is_open());
+
+        device.read_held();
+
+        switch (device.pointer) {
+            .relative => {},
+            .absolute, .touchscreen, .pen => |*absolute| absolute.read(device.fd),
+            .touchpad => |*touchpad| touchpad.read(device.fd),
+        }
+
+        device.copy.resync(device.fd);
+    }
+
+    fn read_held(device: *Device) void {
+        assert(device.is_open());
+
+        var pressed: [evdev.KEY_BYTES]u8 = @splat(0);
+
+        evdev.key_state(device.fd, &pressed) catch return;
+
+        device.held = 0;
+
+        var code: u16 = held_first;
+
+        while (code <= held_last) : (code += 1) {
+            if (evdev.bit_is_set(&pressed, code)) {
+                device.held |= @as(u64, 1) << @intCast(code - held_first);
+            }
+        }
+
+        assert(code == held_last + 1);
+    }
+
+    fn detach(device: *Device) void {
+        device.copy.detach();
+    }
 };
 
 pub const List = struct {
     devices: [count_max]Device = @splat(.{}),
     ignored: [index_max]?u64 = @splat(null),
     count: u8 = 0,
+    relay_stamp_ms: i64 = 0,
+    relaying: bool = false,
+    epoll: posix.fd_t = -1,
 
     pub fn is_valid(list: *const List) bool {
         return list.count <= count_max;
     }
 
-    pub fn find(list: *const List, fd: posix.fd_t) ?*const Device {
+    pub fn find(list: *List, fd: posix.fd_t) ?*Device {
         assert(list.is_valid());
 
         if (fd < 0) {
@@ -191,6 +346,30 @@ pub const List = struct {
         return total;
     }
 
+    fn watch_copy(list: *const List, device: *const Device) void {
+        assert(device.copy.is_attached());
+
+        if (list.epoll < 0) return;
+
+        const fd = device.copy.device.fd;
+
+        var wake = linux.epoll_event{ .events = linux.EPOLL.IN, .data = .{ .fd = fd } };
+
+        _ = linux.epoll_ctl(list.epoll, linux.EPOLL.CTL_ADD, fd, &wake);
+    }
+
+    pub fn find_copy(list: *List, fd: posix.fd_t) ?*Device {
+        assert(list.is_valid());
+
+        if (fd < 0) return null;
+
+        for (list.devices[0..list.count]) |*device| {
+            if (device.copy.device.fd == fd) return device;
+        }
+
+        return null;
+    }
+
     pub fn find_path(list: *const List, path: []const u8) ?*const Device {
         assert(list.is_valid());
         assert(path.len > 0);
@@ -219,10 +398,10 @@ pub const List = struct {
             }
 
             if (device.grabbed) {
-                evdev.ungrab(device.fd);
-                device.grabbed = false;
+                ungrab_device(device);
             }
 
+            device.detach();
             evdev.close(device.fd);
             device.fd = -1;
         }
@@ -362,7 +541,7 @@ pub fn open_at(list: *List, index: u8) ?Device {
     }
 
     device.path_len = @intCast(std.mem.len(path));
-    device.fd = evdev.open_read(path) catch return null;
+    device.fd = evdev.open_read_write(path) catch return null;
 
     const origin = origin_of(device.fd);
 
@@ -374,9 +553,19 @@ pub fn open_at(list: *List, index: u8) ?Device {
         return null;
     }
 
+    const capabilities = capabilities_of(device.fd) orelse Capabilities{};
+
     device.origin = origin;
-    device.kind = classify(device.fd);
+    device.kind = kind_of(&capabilities);
     device.virtual = is_virtual(device.fd);
+
+    if (device.kind == .mouse) {
+        if (pointer_of(device.fd, &capabilities)) |pointer| {
+            device.pointer = pointer;
+        } else {
+            device.kind = .other;
+        }
+    }
 
     if (device.kind == .other) {
         list.ignored[index] = inode;
@@ -387,6 +576,7 @@ pub fn open_at(list: *List, index: u8) ?Device {
     }
 
     annotate(&device);
+    device.read_held();
 
     assert(list.ignored[index] == null);
 
@@ -468,6 +658,7 @@ pub fn close_dead(list: *List) u8 {
             continue;
         }
 
+        device.detach();
         evdev.close(device.fd);
 
         closed += 1;
@@ -499,46 +690,78 @@ pub fn is_virtual(fd: posix.fd_t) bool {
 pub fn classify(fd: posix.fd_t) Kind {
     assert(fd >= 0);
 
-    var keys: [evdev.KEY_BYTES]u8 = @splat(0);
-    var rels: [evdev.REL_BYTES]u8 = @splat(0);
+    const capabilities = capabilities_of(fd) orelse return .other;
+    return kind_of(&capabilities);
+}
 
-    evdev.key_bits(fd, &keys) catch return .other;
+fn capabilities_of(fd: posix.fd_t) ?Capabilities {
+    assert(fd >= 0);
 
-    if (is_keyboard(&keys)) {
-        return .keyboard;
+    var capabilities = Capabilities{};
+
+    evdev.key_bits(fd, &capabilities.keys) catch return null;
+    evdev.rel_bits(fd, &capabilities.rels) catch return null;
+    evdev.abs_bits(fd, &capabilities.absolutes) catch return null;
+    evdev.prop_bits(fd, &capabilities.properties) catch return null;
+
+    const identity = evdev.identity(fd) catch return null;
+
+    capabilities.bus = identity.bustype;
+
+    return capabilities;
+}
+
+fn pointer_of(fd: posix.fd_t, capabilities: *const Capabilities) ?Pointer {
+    assert(fd >= 0);
+    assert(is_mouse(capabilities));
+
+    if (is_touchpad(capabilities)) {
+        const touchpad = Touchpad.of(fd) orelse return null;
+        return .{ .touchpad = touchpad };
     }
 
-    evdev.rel_bits(fd, &rels) catch return .other;
-
-    if (is_mouse(&keys, &rels)) {
-        return .mouse;
+    if (is_pen(capabilities)) {
+        const absolute = Absolute.of(fd) orelse return null;
+        return .{ .pen = absolute };
     }
 
-    return .other;
+    if (is_touchscreen(capabilities)) {
+        const absolute = Absolute.of(fd) orelse return null;
+        return .{ .touchscreen = absolute };
+    }
+
+    if (is_relative(&capabilities.rels)) {
+        return .relative;
+    }
+
+    const absolute = Absolute.of(fd) orelse return null;
+    return .{ .absolute = absolute };
 }
 
 fn classify_at(index: u8) ?Kind {
     assert(index < index_max);
 
-    var keys: [evdev.KEY_BYTES]u8 = @splat(0);
-    var rels: [evdev.REL_BYTES]u8 = @splat(0);
+    var capabilities = Capabilities{};
+    var bus: [2]u8 = @splat(0);
 
-    if (!capabilities_at(index, "key", &keys)) {
-        return null;
-    }
+    if (!bits_at(index, "capabilities/key", &capabilities.keys)) return null;
+    if (!bits_at(index, "capabilities/rel", &capabilities.rels)) return null;
+    if (!bits_at(index, "capabilities/abs", &capabilities.absolutes)) return null;
+    if (!bits_at(index, "properties", &capabilities.properties)) return null;
+    if (!bits_at(index, "id/bustype", &bus)) return null;
 
-    if (is_keyboard(&keys)) {
-        return .keyboard;
-    }
+    capabilities.bus = std.mem.readInt(u16, &bus, .little);
 
-    if (!capabilities_at(index, "rel", &rels)) {
-        return null;
-    }
+    return kind_of(&capabilities);
+}
 
-    if (is_mouse(&keys, &rels)) {
-        return .mouse;
-    }
-
+fn kind_of(capabilities: *const Capabilities) Kind {
+    if (is_keyboard(&capabilities.keys)) return .keyboard;
+    if (is_mouse(capabilities)) return .mouse;
+    if (is_joystick(&capabilities.keys)) return .other;
+    if (capabilities.bus == evdev.BUS_HOST) return .other;
+    if (is_pad(capabilities)) return .keyboard;
+    if (has_keys(&capabilities.keys)) return .keyboard;
     return .other;
 }
 
@@ -549,23 +772,86 @@ fn is_keyboard(keys: *const [evdev.KEY_BYTES]u8) bool {
     return has_letters and has_escape;
 }
 
-fn is_mouse(keys: *const [evdev.KEY_BYTES]u8, rels: *const [evdev.REL_BYTES]u8) bool {
-    const has_motion = evdev.bit_is_set(rels, evdev.REL_X) and
-        evdev.bit_is_set(rels, evdev.REL_Y);
+fn has_keys(keys: *const [evdev.KEY_BYTES]u8) bool {
+    for (1..evdev.BTN_MISC) |code| {
+        if (evdev.bit_is_set(keys, @intCast(code))) return true;
+    }
 
-    const has_button = evdev.bit_is_set(keys, evdev.BTN_LEFT);
-    return has_motion and has_button;
+    for (evdev.KEY_OK..evdev.KEY_MAX + 1) |code| {
+        if (evdev.bit_is_set(keys, @intCast(code))) return true;
+    }
+
+    return false;
 }
 
-fn capabilities_at(index: u8, comptime name: []const u8, bits: []u8) bool {
+fn is_joystick(keys: *const [evdev.KEY_BYTES]u8) bool {
+    for (evdev.BTN_JOYSTICK..evdev.BTN_DIGI) |code| {
+        if (evdev.bit_is_set(keys, @intCast(code))) return true;
+    }
+
+    return false;
+}
+
+fn is_pad(capabilities: *const Capabilities) bool {
+    if (!evdev.bit_is_set(&capabilities.keys, evdev.BTN_0)) return false;
+    if (!evdev.bit_is_set(&capabilities.keys, evdev.BTN_STYLUS)) return false;
+    return !evdev.bit_is_set(&capabilities.keys, evdev.BTN_TOOL_PEN);
+}
+
+fn is_pen(capabilities: *const Capabilities) bool {
+    if (!evdev.bit_is_set(&capabilities.absolutes, evdev.ABS_X)) return false;
+    if (!evdev.bit_is_set(&capabilities.absolutes, evdev.ABS_Y)) return false;
+    return evdev.bit_is_set(&capabilities.keys, evdev.BTN_TOOL_PEN);
+}
+
+fn is_touchscreen(capabilities: *const Capabilities) bool {
+    if (!evdev.bit_is_set(&capabilities.absolutes, evdev.ABS_X)) return false;
+    if (!evdev.bit_is_set(&capabilities.absolutes, evdev.ABS_Y)) return false;
+    if (evdev.bit_is_set(&capabilities.keys, evdev.BTN_STYLUS)) return false;
+    if (evdev.bit_is_set(&capabilities.keys, evdev.BTN_TOOL_PEN)) return false;
+    if (is_touchpad(capabilities)) return false;
+    if (evdev.bit_is_set(&capabilities.properties, evdev.INPUT_PROP_DIRECT)) return true;
+    return evdev.bit_is_set(&capabilities.keys, evdev.BTN_TOUCH);
+}
+
+fn is_mouse(capabilities: *const Capabilities) bool {
+    if (is_touchpad(capabilities)) return true;
+    if (is_pen(capabilities)) return true;
+    if (is_touchscreen(capabilities)) return true;
+    if (!evdev.bit_is_set(&capabilities.keys, evdev.BTN_LEFT)) return false;
+    if (is_relative(&capabilities.rels)) return true;
+    return is_absolute(capabilities);
+}
+
+fn is_relative(rels: *const [evdev.REL_BYTES]u8) bool {
+    if (!evdev.bit_is_set(rels, evdev.REL_X)) return false;
+    return evdev.bit_is_set(rels, evdev.REL_Y);
+}
+
+fn is_absolute(capabilities: *const Capabilities) bool {
+    if (!evdev.bit_is_set(&capabilities.absolutes, evdev.ABS_X)) return false;
+    if (!evdev.bit_is_set(&capabilities.absolutes, evdev.ABS_Y)) return false;
+    if (evdev.bit_is_set(&capabilities.keys, evdev.BTN_TOOL_PEN)) return false;
+    return !evdev.bit_is_set(&capabilities.keys, evdev.BTN_TOUCH);
+}
+
+fn is_touchpad(capabilities: *const Capabilities) bool {
+    if (!evdev.bit_is_set(&capabilities.absolutes, evdev.ABS_X)) return false;
+    if (!evdev.bit_is_set(&capabilities.absolutes, evdev.ABS_Y)) return false;
+    if (!evdev.bit_is_set(&capabilities.keys, evdev.BTN_TOOL_FINGER)) return false;
+    if (evdev.bit_is_set(&capabilities.keys, evdev.BTN_TOOL_PEN)) return false;
+    return !evdev.bit_is_set(&capabilities.properties, evdev.INPUT_PROP_DIRECT);
+}
+
+fn bits_at(index: u8, comptime leaf: []const u8, bits: []u8) bool {
     assert(index < index_max);
-    comptime assert(name.len > 0);
-    comptime assert(std.mem.findScalar(u8, name, '/') == null);
+    comptime assert(leaf.len > 0);
+    comptime assert(leaf[0] != '/');
     assert(bits.len > 0);
 
     var path: [path_bytes_max]u8 = @splat(0);
     const room = path[0 .. path_bytes_max - 1];
-    const format = sysfs_directory ++ "/event{d}/device/capabilities/" ++ name;
+    const format = sysfs_directory ++ "/event{d}/device/" ++ leaf;
 
     _ = std.mem.print(room, format, .{index}) catch return false;
 
@@ -778,18 +1064,51 @@ pub fn grab_all(list: *List, kind: Kind, origin: Origin) u8 {
         if (device.kind != kind) continue;
         if (device.origin != origin) continue;
         if (device.grabbed) continue;
+        if (!grab_device(list, device)) continue;
 
-        if (!grab_quiescent(device.fd)) {
-            continue;
-        }
-
-        device.grabbed = true;
         grabbed += 1;
     }
 
     assert(grabbed <= list.count);
 
     return grabbed;
+}
+
+fn grab_device(list: *const List, device: *Device) bool {
+    assert(device.is_open());
+    assert(!device.grabbed);
+
+    if (!grab_quiescent(device.fd)) {
+        return false;
+    }
+
+    if (list.relaying) {
+        const kind = device.pointer.copy_kind(device.kind);
+
+        device.copy.attach(device.fd, kind, list.relay_stamp_ms) catch {
+            evdev.ungrab(device.fd);
+
+            return false;
+        };
+
+        list.watch_copy(device);
+    }
+
+    device.grabbed = true;
+
+    assert(device.grabbed);
+
+    return true;
+}
+
+fn ungrab_device(device: *Device) void {
+    assert(device.is_open());
+    assert(device.grabbed);
+
+    evdev.ungrab(device.fd);
+    device.detach();
+
+    device.grabbed = false;
 }
 
 fn grab_quiescent(fd: posix.fd_t) bool {
@@ -827,11 +1146,11 @@ pub fn grab_chain(list: *List, kind: Kind, own: Order) ?u8 {
 
         const device = &list.devices[index];
 
-        if (!grab_quiescent(device.fd)) {
+        if (!grab_device(list, device)) {
             continue;
         }
 
-        device.grabbed = true;
+        chain_companions(list, kind, index);
 
         return index;
     }
@@ -839,6 +1158,53 @@ pub fn grab_chain(list: *List, kind: Kind, own: Order) ?u8 {
     assert(round == list.count);
 
     return null;
+}
+
+fn chain_companions(list: *List, kind: Kind, index: u8) void {
+    assert(list.is_valid());
+    assert(index < list.count);
+    assert(list.devices[index].grabbed);
+
+    const leader = list.devices[index].order();
+
+    var position: u8 = 0;
+
+    while (position < list.count) : (position += 1) {
+        const device = &list.devices[position];
+
+        if (is_companion(device, kind, leader)) {
+            _ = grab_device(list, device);
+        }
+    }
+
+    assert(position == list.count);
+}
+
+pub fn chain_extend(list: *List, kind: Kind) void {
+    assert(list.is_valid());
+    assert(kind != .other);
+
+    var index: u8 = 0;
+
+    while (index < list.count) : (index += 1) {
+        const device = &list.devices[index];
+        if (device.kind != kind) continue;
+        if (device.origin != .sibling) continue;
+        if (!device.grabbed) continue;
+
+        chain_companions(list, kind, index);
+    }
+
+    assert(index == list.count);
+}
+
+fn is_companion(device: *const Device, kind: Kind, leader: Order) bool {
+    if (device.kind != kind) return false;
+    if (device.origin != .sibling) return false;
+    if (device.grabbed) return false;
+    if (!device.relay) return false;
+    if (device.stamp_ms != leader.stamp_ms) return false;
+    return device.pid == leader.pid;
 }
 
 fn chain_best(list: *const List, kind: Kind, own: Order, tried: *const [count_max]bool) ?u8 {
@@ -925,9 +1291,7 @@ pub fn ungrab_at(list: *List, index: u8) void {
     assert(device.grabbed);
     assert(device.is_open());
 
-    evdev.ungrab(device.fd);
-
-    device.grabbed = false;
+    ungrab_device(device);
 
     assert(!device.grabbed);
 }
@@ -985,9 +1349,8 @@ pub fn ungrab_where(list: *List, kind: Kind, origin: Origin) u8 {
         if (device.origin != origin) continue;
         if (!device.grabbed) continue;
 
-        evdev.ungrab(device.fd);
+        ungrab_device(device);
 
-        device.grabbed = false;
         released += 1;
     }
 
@@ -1009,9 +1372,8 @@ pub fn ungrab_all(list: *List) u8 {
             continue;
         }
 
-        evdev.ungrab(device.fd);
+        ungrab_device(device);
 
-        device.grabbed = false;
         released += 1;
     }
 
@@ -1138,6 +1500,28 @@ test "the best chain candidate is the nearest elder, not the first found" {
     const eldest = Order{ .stamp_ms = 50, .pid = 9 };
 
     try testing.expect(chain_best(&list, .keyboard, eldest, &tried) == null);
+}
+
+test "a chain companion is another relay of the same kind from the same elder" {
+    const leader = Order{ .stamp_ms = 100, .pid = 1 };
+
+    const touchpad = relay_entry(.mouse, 100, 1);
+    const keyboard = relay_entry(.keyboard, 100, 1);
+    const other_process = relay_entry(.mouse, 100, 2);
+    const other_session = relay_entry(.mouse, 101, 1);
+
+    var grabbed = relay_entry(.mouse, 100, 1);
+    var injector = relay_entry(.mouse, 100, 1);
+
+    grabbed.grabbed = true;
+    injector.relay = false;
+
+    try testing.expect(is_companion(&touchpad, .mouse, leader));
+    try testing.expect(!is_companion(&keyboard, .mouse, leader));
+    try testing.expect(!is_companion(&other_process, .mouse, leader));
+    try testing.expect(!is_companion(&other_session, .mouse, leader));
+    try testing.expect(!is_companion(&grabbed, .mouse, leader));
+    try testing.expect(!is_companion(&injector, .mouse, leader));
 }
 
 test "an elder relay forbids a direct grab, a younger one does not" {
@@ -1278,10 +1662,16 @@ test "close_all forgets the nodes a scan passed over" {
 
 const foreign_axes = [_]u16{ evdev.REL_X, evdev.REL_Y };
 const foreign_buttons = [_]u16{evdev.BTN_LEFT};
-const foreign_keys = [_]u16{ 29, 42, 47, 110 };
-const foreign_label_hidden = "foreign hidden keyboard";
-const foreign_label_passed = "foreign passed keyboard";
+const foreign_keys = [_]u16{ 0x120, 0x121, 0x122, 0x123 };
+const foreign_label_hidden = "foreign hidden joystick";
+const foreign_label_lights = "foreign lit keyboard";
+const foreign_light_mail: u16 = 0x09;
+const foreign_light_misc: u16 = 0x08;
+const foreign_switch_headphone: u16 = 0x02;
+const foreign_label_passed = "foreign passed joystick";
 const foreign_label_pointer = "foreign hidden pointer";
+const foreign_label_touchpad = "foreign touchpad";
+const foreign_stamp_ms: i64 = 4242;
 const label_poll_ms: u32 = 10;
 const foreign_settle_ms: u32 = 500;
 const label_wait_ms_max: u32 = 2000;
@@ -1298,10 +1688,44 @@ const UI_DEV_SETUP = linux.IOCTL.IOW('U', 3, ForeignSetup);
 const UI_SET_EVBIT = linux.IOCTL.IOW('U', 100, i32);
 const UI_SET_KEYBIT = linux.IOCTL.IOW('U', 101, i32);
 const UI_SET_RELBIT = linux.IOCTL.IOW('U', 102, i32);
+const UI_SET_ABSBIT = linux.IOCTL.IOW('U', 103, i32);
+const UI_SET_LEDBIT = linux.IOCTL.IOW('U', 105, i32);
+const UI_SET_PROPBIT = linux.IOCTL.IOW('U', 110, i32);
+const UI_SET_SWBIT = linux.IOCTL.IOW('U', 109, i32);
+const UI_ABS_SETUP = linux.IOCTL.IOW('U', 4, ForeignAxis);
+
+const ForeignAxis = extern struct {
+    code: u16,
+    value: i32 = 0,
+    minimum: i32 = 0,
+    maximum: i32,
+    fuzz: i32 = 0,
+    flat: i32 = 0,
+    resolution: i32 = 0,
+};
+
+const foreign_touchpad_axes = [_]ForeignAxis{
+    .{ .code = evdev.ABS_X, .maximum = 4000, .resolution = 40 },
+    .{ .code = evdev.ABS_Y, .maximum = 2500, .resolution = 40 },
+    .{ .code = evdev.ABS_MT_SLOT, .maximum = 1 },
+    .{ .code = 0x35, .maximum = 4000, .resolution = 40 },
+    .{ .code = 0x36, .maximum = 2500, .resolution = 40 },
+    .{ .code = evdev.ABS_MT_TRACKING_ID, .maximum = 65535 },
+};
 
 fn foreign_create(label: []const u8, keys: []const u16, axes: []const u16) !posix.fd_t {
+    const fd = try foreign_setup(label, keys, axes);
+    errdefer foreign_destroy(fd);
+
+    try foreign_ioctl(fd, UI_DEV_CREATE, 0);
+
+    return fd;
+}
+
+fn foreign_setup(label: []const u8, keys: []const u16, axes: []const u16) !posix.fd_t {
     assert(label.len < uinput.name_bytes_max);
     assert(keys.len > 0);
+    assert(axes.len <= evdev.REL_MAX + 1);
 
     const flags = posix.O{ .ACCMODE = .WRONLY, .NONBLOCK = true, .CLOEXEC = true };
 
@@ -1330,7 +1754,6 @@ fn foreign_create(label: []const u8, keys: []const u16, axes: []const u16) !posi
     @memcpy(setup.name[0..label.len], label);
 
     try foreign_ioctl(fd, UI_DEV_SETUP, @intFromPtr(&setup));
-    try foreign_ioctl(fd, UI_DEV_CREATE, 0);
 
     return fd;
 }
@@ -1344,6 +1767,26 @@ fn foreign_bits(fd: posix.fd_t, request: u32, codes: []const u16) !void {
     for (codes) |code| {
         try foreign_ioctl(fd, request, code);
     }
+}
+
+fn foreign_touchpad(label: []const u8) !posix.fd_t {
+    assert(label.len < uinput.name_bytes_max);
+
+    const keys = [_]u16{ evdev.BTN_LEFT, evdev.BTN_TOOL_FINGER, evdev.BTN_TOUCH };
+    const fd = try foreign_setup(label, &keys, &.{});
+    errdefer foreign_destroy(fd);
+
+    try foreign_ioctl(fd, UI_SET_EVBIT, evdev.EV_ABS);
+    try foreign_ioctl(fd, UI_SET_PROPBIT, evdev.INPUT_PROP_POINTER);
+
+    for (&foreign_touchpad_axes) |*axis| {
+        try foreign_ioctl(fd, UI_SET_ABSBIT, axis.code);
+        try foreign_ioctl(fd, UI_ABS_SETUP, @intFromPtr(axis));
+    }
+
+    try foreign_ioctl(fd, UI_DEV_CREATE, 0);
+
+    return fd;
 }
 
 fn foreign_ioctl(fd: posix.fd_t, request: u32, argument: usize) !void {
@@ -1513,35 +1956,161 @@ fn agrees_at(index: u8) !bool {
     return true;
 }
 
-test "sysfs capability text parses into the bitmap the ioctl returns" {
-    var keys: [evdev.KEY_BYTES]u8 = @splat(0xff);
-    var rels: [evdev.REL_BYTES]u8 = @splat(0xff);
+test "an absolute pointer, a pen, and a touchscreen are mice, each its own class" {
+    var capabilities = Capabilities{};
 
-    try testing.expect(capabilities_parse("ffff0000 0 0 0 0\n", &keys));
-    try testing.expect(capabilities_parse("1943\n", &rels));
-    try testing.expect(is_mouse(&keys, &rels));
-    try testing.expect(!is_keyboard(&keys));
+    try testing.expect(capabilities_parse("1f0000 0 0 0 0\n", &capabilities.keys));
+    try testing.expect(capabilities_parse("900\n", &capabilities.rels));
+    try testing.expect(capabilities_parse("3\n", &capabilities.absolutes));
+    try testing.expect(!is_relative(&capabilities.rels));
+    try testing.expect(is_absolute(&capabilities));
+    try testing.expect(is_mouse(&capabilities));
+
+    try testing.expect(capabilities_parse("1c03 10000 0 0 0 0\n", &capabilities.keys));
+    try testing.expect(is_pen(&capabilities));
+    try testing.expect(!is_touchscreen(&capabilities));
+    try testing.expect(!is_absolute(&capabilities));
+    try testing.expect(is_mouse(&capabilities));
+
+    try testing.expect(capabilities_parse("400 10000 0 0 0 0\n", &capabilities.keys));
+    try testing.expect(is_touchscreen(&capabilities));
+    try testing.expect(!is_pen(&capabilities));
+    try testing.expect(!is_absolute(&capabilities));
+    try testing.expect(is_mouse(&capabilities));
+
+    try testing.expect(capabilities_parse("1f0000 0 0 0 0\n", &capabilities.keys));
+    try testing.expect(capabilities_parse("1\n", &capabilities.absolutes));
+    try testing.expect(!is_mouse(&capabilities));
+}
+
+test "any key makes a keyboard, a joystick or a tablet pad is told apart" {
+    var capabilities = Capabilities{};
+
+    try testing.expect(capabilities_parse("10000000000000 0\n", &capabilities.keys));
+    try testing.expect(has_keys(&capabilities.keys));
+    try testing.expectEqual(Kind.keyboard, kind_of(&capabilities));
+
+    try testing.expect(capabilities_parse("1 0 0 0 0 0 0 0\n", &capabilities.keys));
+    try testing.expectEqual(Kind.keyboard, kind_of(&capabilities));
+
+    try testing.expect(capabilities_parse("f 0 0 0 0 0 0 0 0 0\n", &capabilities.keys));
+    try testing.expectEqual(Kind.keyboard, kind_of(&capabilities));
+
+    try testing.expect(capabilities_parse("ffff00000000 0 0 0 1\n", &capabilities.keys));
+    try testing.expect(is_joystick(&capabilities.keys));
+    try testing.expectEqual(Kind.other, kind_of(&capabilities));
+
+    try testing.expect(capabilities_parse("800 3ff 0 0 0 0\n", &capabilities.keys));
+    try testing.expect(capabilities_parse("3\n", &capabilities.absolutes));
+    try testing.expect(is_pad(&capabilities));
+    try testing.expect(!is_pen(&capabilities));
+    try testing.expect(!is_touchscreen(&capabilities));
+    try testing.expectEqual(Kind.keyboard, kind_of(&capabilities));
+
+    try testing.expect(capabilities_parse("0\n", &capabilities.keys));
+    try testing.expectEqual(Kind.other, kind_of(&capabilities));
+}
+
+test "a platform button on the host bus is left alone, the same keys over USB are hooked" {
+    var capabilities = Capabilities{ .bus = evdev.BUS_HOST };
+
+    try testing.expect(capabilities_parse("10000000000000 0\n", &capabilities.keys));
+    try testing.expect(has_keys(&capabilities.keys));
+    try testing.expectEqual(Kind.other, kind_of(&capabilities));
+
+    capabilities.bus = 0x03;
+
+    try testing.expectEqual(Kind.keyboard, kind_of(&capabilities));
+
+    var bus: [2]u8 = @splat(0);
+
+    try testing.expect(capabilities_parse("0019\n", &bus));
+    try testing.expectEqual(evdev.BUS_HOST, std.mem.readInt(u16, &bus, .little));
+}
+
+test "a touchpad, a direct touchscreen, and a pen are told apart" {
+    var capabilities = Capabilities{};
+
+    try testing.expect(capabilities_parse("e520 10000 0 0 0 0\n", &capabilities.keys));
+    try testing.expect(capabilities_parse("0\n", &capabilities.rels));
+    try testing.expect(capabilities_parse("660800001000003\n", &capabilities.absolutes));
+    try testing.expect(capabilities_parse("5\n", &capabilities.properties));
+    try testing.expect(is_touchpad(&capabilities));
+    try testing.expect(is_mouse(&capabilities));
+    try testing.expectEqual(Kind.mouse, kind_of(&capabilities));
+
+    try testing.expect(capabilities_parse("e520 0 0 0 0 0\n", &capabilities.keys));
+    try testing.expect(is_touchpad(&capabilities));
+
+    try testing.expect(capabilities_parse("2\n", &capabilities.properties));
+    try testing.expect(!is_touchpad(&capabilities));
+    try testing.expect(is_touchscreen(&capabilities));
+    try testing.expectEqual(Kind.mouse, kind_of(&capabilities));
+
+    try testing.expect(capabilities_parse("0\n", &capabilities.properties));
+    try testing.expect(capabilities_parse("1c23 0 0 0 0 0\n", &capabilities.keys));
+    try testing.expect(!is_touchpad(&capabilities));
+    try testing.expect(is_pen(&capabilities));
+    try testing.expectEqual(Kind.mouse, kind_of(&capabilities));
+}
+
+test "an absolute axis tracks only its own codes" {
+    var absolute = Absolute{
+        .x = .{ .minimum = 0, .maximum = 100, .value = 1 },
+        .y = .{ .minimum = 0, .maximum = 100, .value = 2 },
+    };
+
+    const pressure = evdev.Event{
+        .time = .{ .sec = 0, .usec = 0 },
+        .type = evdev.EV_ABS,
+        .code = 0x18,
+        .value = 50,
+    };
+
+    try testing.expect(!absolute.track(&pressure));
+    try testing.expectEqual(@as(i32, 1), absolute.x.value);
+    try testing.expectEqual(@as(i32, 2), absolute.y.value);
+
+    const vertical = evdev.Event{
+        .time = .{ .sec = 0, .usec = 0 },
+        .type = evdev.EV_ABS,
+        .code = evdev.ABS_Y,
+        .value = 70,
+    };
+
+    try testing.expect(absolute.track(&vertical));
+    try testing.expectEqual(@as(i32, 70), absolute.y.value);
+    try testing.expect(!(Axis{ .minimum = 5, .maximum = 5, .value = 5 }).is_valid());
+}
+
+test "sysfs capability text parses into the bitmap the ioctl returns" {
+    var capabilities = Capabilities{ .keys = @splat(0xff), .rels = @splat(0xff) };
+
+    try testing.expect(capabilities_parse("ffff0000 0 0 0 0\n", &capabilities.keys));
+    try testing.expect(capabilities_parse("1943\n", &capabilities.rels));
+    try testing.expect(is_mouse(&capabilities));
+    try testing.expect(!is_keyboard(&capabilities.keys));
 
     const wide = "733eff 0 0 483ffff17aff32d bfd4444600000000 1 130ff38b17c007 " ++
         "ffff7bfad941dfff febeffdfffefffff fffffffffffffffe\n";
 
-    try testing.expect(capabilities_parse(wide, &keys));
-    try testing.expect(capabilities_parse("1040\n", &rels));
-    try testing.expect(is_keyboard(&keys));
-    try testing.expect(!is_mouse(&keys, &rels));
-    try testing.expect(evdev.bit_is_set(&keys, 9 * 64));
-    try testing.expect(!evdev.bit_is_set(&keys, 9 * 64 + 8));
-    try testing.expect(!evdev.bit_is_set(&keys, 10 * 64));
+    try testing.expect(capabilities_parse(wide, &capabilities.keys));
+    try testing.expect(capabilities_parse("1040\n", &capabilities.rels));
+    try testing.expect(is_keyboard(&capabilities.keys));
+    try testing.expect(!is_mouse(&capabilities));
+    try testing.expect(evdev.bit_is_set(&capabilities.keys, 9 * 64));
+    try testing.expect(!evdev.bit_is_set(&capabilities.keys, 9 * 64 + 8));
+    try testing.expect(!evdev.bit_is_set(&capabilities.keys, 10 * 64));
 
-    try testing.expect(capabilities_parse("400000000000 840020000000\n", &keys));
-    try testing.expect(capabilities_parse("0\n", &rels));
-    try testing.expect(evdev.bit_is_set(&keys, 29));
-    try testing.expect(evdev.bit_is_set(&keys, 42));
-    try testing.expect(evdev.bit_is_set(&keys, 47));
-    try testing.expect(evdev.bit_is_set(&keys, 110));
-    try testing.expect(!evdev.bit_is_set(&keys, 30));
-    try testing.expect(!is_keyboard(&keys));
-    try testing.expect(!is_mouse(&keys, &rels));
+    try testing.expect(capabilities_parse("400000000000 840020000000\n", &capabilities.keys));
+    try testing.expect(capabilities_parse("0\n", &capabilities.rels));
+    try testing.expect(evdev.bit_is_set(&capabilities.keys, 29));
+    try testing.expect(evdev.bit_is_set(&capabilities.keys, 42));
+    try testing.expect(evdev.bit_is_set(&capabilities.keys, 47));
+    try testing.expect(evdev.bit_is_set(&capabilities.keys, 110));
+    try testing.expect(!evdev.bit_is_set(&capabilities.keys, 30));
+    try testing.expect(!is_keyboard(&capabilities.keys));
+    try testing.expect(!is_mouse(&capabilities));
 }
 
 test "sysfs capability text that is not hex is refused" {
@@ -1581,6 +2150,167 @@ test "sysfs and ioctl classification agree on every readable device" {
     try testing.expect(compared >= 2);
     try testing.expectEqual(@as(?Kind, .other), classify_at(keys_index));
     try testing.expectEqual(@as(?Kind, .mouse), classify_at(pointer_index));
+}
+
+test "a touchpad copy carries the source identity, axes, and properties plus a palm tool" {
+    const lock = try hardware_lock();
+    defer _ = linux.close(lock);
+
+    var label_buffer: [uinput.name_bytes_max]u8 = @splat(0);
+    const label = try foreign_label(&label_buffer, foreign_label_touchpad);
+    const pad = try foreign_touchpad(label);
+    defer foreign_destroy(pad);
+
+    const source = try foreign_open(label);
+    defer evdev.close(source);
+
+    var copy = try uinput.clone(source, .touchpad, foreign_stamp_ms);
+    defer copy.destroy();
+
+    const copied = try foreign_copy_open(.touchpad);
+    defer evdev.close(copied);
+
+    const source_id = try evdev.identity(source);
+    const copied_id = try evdev.identity(copied);
+
+    try testing.expect(source_id.eql(&copied_id));
+
+    for (&foreign_touchpad_axes) |*axis| {
+        const info = try evdev.abs_info(copied, axis.code);
+
+        try testing.expectEqual(axis.minimum, info.minimum);
+        try testing.expectEqual(axis.maximum, info.maximum);
+        try testing.expectEqual(axis.resolution, info.resolution);
+    }
+
+    const tool = try evdev.abs_info(copied, evdev.ABS_MT_TOOL_TYPE);
+
+    try testing.expectEqual(evdev.MT_TOOL_PALM, tool.maximum);
+
+    var properties: [evdev.PROP_BYTES]u8 = @splat(0);
+
+    try evdev.prop_bits(copied, &properties);
+    try testing.expect(evdev.bit_is_set(&properties, evdev.INPUT_PROP_POINTER));
+    try testing.expect(!evdev.bit_is_set(&properties, evdev.INPUT_PROP_DIRECT));
+
+    const capabilities = capabilities_of(copied) orelse return error.CapabilitiesMissing;
+
+    try testing.expect(is_touchpad(&capabilities));
+    try testing.expectEqual(Origin.own, origin_of(copied));
+
+    const touchpad = Touchpad.of(copied) orelse return error.TouchpadMissing;
+
+    try testing.expectEqual(@as(u8, 2), touchpad.slot_count);
+    try testing.expectEqual(@as(i32, 40), touchpad.resolution_y);
+}
+
+fn foreign_open(label: []const u8) !posix.fd_t {
+    assert(label.len > 0);
+
+    const index = label_wait(label) orelse return error.DeviceMissing;
+
+    var buffer: [path_bytes_max]u8 = @splat(0);
+    const path = build_path(&buffer, index) orelse return error.PathTooLong;
+
+    return evdev.open_read_write(path);
+}
+
+fn foreign_keyboard(label: []const u8) !posix.fd_t {
+    assert(label.len < uinput.name_bytes_max);
+
+    const keys = [_]u16{ 30, 58, 96, 225 };
+    const axes = [_]u16{ evdev.REL_X, evdev.REL_Y, evdev.REL_WHEEL, evdev.REL_WHEEL_HI_RES };
+    const fd = try foreign_setup(label, &keys, &axes);
+    errdefer foreign_destroy(fd);
+
+    try foreign_ioctl(fd, UI_SET_EVBIT, evdev.EV_LED);
+    try foreign_ioctl(fd, UI_SET_LEDBIT, foreign_light_misc);
+    try foreign_ioctl(fd, UI_SET_LEDBIT, foreign_light_mail);
+    try foreign_ioctl(fd, UI_SET_EVBIT, evdev.EV_SW);
+    try foreign_ioctl(fd, UI_SET_SWBIT, foreign_switch_headphone);
+    try foreign_ioctl(fd, UI_DEV_CREATE, 0);
+    try evdev.write_event(fd, evdev.EV_SW, foreign_switch_headphone, 1);
+    try evdev.write_event(fd, evdev.EV_SYN, evdev.SYN_REPORT, 0);
+
+    return fd;
+}
+
+fn foreign_copy_open(kind: uinput.Kind) !posix.fd_t {
+    var buffer: [uinput.name_bytes_max]u8 = @splat(0);
+
+    const format = "{s} {d} {d} relay";
+    const arguments = .{ kind.label(), uinput.pid_self(), foreign_stamp_ms };
+    const room = buffer[0 .. uinput.name_bytes_max - 1];
+    const label = try std.mem.print(room, format, arguments);
+
+    return foreign_open(label);
+}
+
+fn expect_same_capabilities(source: posix.fd_t, copied: posix.fd_t) !void {
+    var source_keys: [evdev.KEY_BYTES]u8 = @splat(0);
+    var copied_keys: [evdev.KEY_BYTES]u8 = @splat(0);
+    var source_axes: [evdev.REL_BYTES]u8 = @splat(0);
+    var copied_axes: [evdev.REL_BYTES]u8 = @splat(0);
+    var source_lights: [evdev.LED_BYTES]u8 = @splat(0);
+    var copied_lights: [evdev.LED_BYTES]u8 = @splat(0);
+    var source_switches: [evdev.SW_BYTES]u8 = @splat(0);
+    var copied_switches: [evdev.SW_BYTES]u8 = @splat(0);
+    var source_state: [evdev.SW_BYTES]u8 = @splat(0);
+    var copied_state: [evdev.SW_BYTES]u8 = @splat(0);
+
+    try evdev.key_bits(source, &source_keys);
+    try evdev.key_bits(copied, &copied_keys);
+    try evdev.rel_bits(source, &source_axes);
+    try evdev.rel_bits(copied, &copied_axes);
+    try evdev.led_bits(source, &source_lights);
+    try evdev.led_bits(copied, &copied_lights);
+    try evdev.switch_bits(source, &source_switches);
+    try evdev.switch_bits(copied, &copied_switches);
+    try evdev.switch_state(source, &source_state);
+    try evdev.switch_state(copied, &copied_state);
+
+    try testing.expectEqualSlices(u8, &source_keys, &copied_keys);
+    try testing.expectEqualSlices(u8, &source_axes, &copied_axes);
+    try testing.expectEqualSlices(u8, &source_lights, &copied_lights);
+    try testing.expectEqualSlices(u8, &source_switches, &copied_switches);
+    try testing.expectEqualSlices(u8, &source_state, &copied_state);
+    try testing.expect(evdev.bit_is_set(&copied_keys, 96));
+    try testing.expect(evdev.bit_is_set(&copied_keys, 225));
+    try testing.expect(evdev.bit_is_set(&copied_axes, evdev.REL_WHEEL_HI_RES));
+    try testing.expect(evdev.bit_is_set(&copied_state, foreign_switch_headphone));
+}
+
+test "a keyboard copy carries every key, wheel, light, and switch, and lights travel back" {
+    const lock = try hardware_lock();
+    defer _ = linux.close(lock);
+
+    var label_buffer: [uinput.name_bytes_max]u8 = @splat(0);
+    const label = try foreign_label(&label_buffer, foreign_label_lights);
+    const board = try foreign_keyboard(label);
+    defer foreign_destroy(board);
+
+    const source = try foreign_open(label);
+    defer evdev.close(source);
+
+    var copy = Copy{};
+
+    try copy.attach(source, .keyboard, foreign_stamp_ms);
+    defer copy.detach();
+
+    const copied = try foreign_copy_open(.keyboard);
+    defer evdev.close(copied);
+
+    try expect_same_capabilities(source, copied);
+
+    try evdev.write_event(copied, evdev.EV_LED, foreign_light_mail, 1);
+    try evdev.write_event(copied, evdev.EV_SYN, evdev.SYN_REPORT, 0);
+    try testing.expect(copy.drain_lights(source));
+
+    var lights: [evdev.LED_BYTES]u8 = @splat(0);
+
+    try evdev.led_state(source, &lights);
+    try testing.expect(evdev.bit_is_set(&lights, foreign_light_mail));
+    try testing.expect(!evdev.bit_is_set(&lights, foreign_light_misc));
 }
 
 test "a scan passes over a foreign node without ever opening it" {

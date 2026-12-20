@@ -14,10 +14,10 @@ const Keyboard = nimble.KeyboardType(.{
 const Mouse = nimble.MouseType(.{});
 const Server = ServerType(Keyboard, Mouse);
 
-pub fn main() !void {
+pub fn main(init: std.process.Init) !void {
     var runtime: nimble.Runtime = undefined;
 
-    try runtime.init(.{ .mode = .grab });
+    try runtime.init(.{ .mode = .grab, .environ = init.minimal.environ });
     defer runtime.deinit();
 
     var keyboard: Keyboard = undefined;

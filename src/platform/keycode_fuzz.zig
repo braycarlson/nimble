@@ -6,6 +6,7 @@ const linux = @import("linux/keycode.zig");
 const windows = @import("windows/keycode.zig");
 
 const Allocator = std.mem.Allocator;
+const Byte = u8;
 const Keycode = keycode.Keycode;
 const assert = std.debug.assert;
 
@@ -70,7 +71,7 @@ fn check_windows_forward(code: Keycode) void {
     assert(windows.from_native(virtual_key) == code);
 }
 
-fn check_windows_reverse(virtual_key: u8) void {
+fn check_windows_reverse(virtual_key: Byte) void {
     const mapped = windows.from_native(virtual_key) orelse return;
 
     assert(windows.to_native(mapped) == virtual_key);
@@ -87,14 +88,15 @@ fn check_linux_forward(code: Keycode) void {
     assert(linux.to_native(back) == key_code);
 }
 
-fn check_linux_reverse(key_code: u8) void {
+fn check_linux_reverse(key_code: Byte) void {
     const mapped = linux.from_native(key_code) orelse return;
     const back = linux.to_native(mapped) orelse unreachable;
 
-    assert(back == key_code);
+    assert(linux.from_native(back) == mapped);
+    if (!linux.is_alias(key_code)) assert(back == key_code);
 }
 
-fn check_unmapped_windows(virtual_key: u8) void {
+fn check_unmapped_windows(virtual_key: Byte) void {
     if (windows.from_native(virtual_key) != null) {
         return;
     }
@@ -102,7 +104,7 @@ fn check_unmapped_windows(virtual_key: u8) void {
     assert(windows.from_native(virtual_key) == null);
 }
 
-fn check_unmapped_linux(key_code: u8) void {
+fn check_unmapped_linux(key_code: Byte) void {
     if (linux.from_native(key_code) != null) {
         return;
     }

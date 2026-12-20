@@ -23,6 +23,8 @@ const Steps = struct {
     test_windows: *std.Build.Step,
 };
 
+const TestFilters = []const []const u8;
+
 const format_paths = [_][]const u8{ "build.zig", "examples", "src" };
 const example_directory = "examples";
 const example_directory_windows = example_directory ++ "/windows";
@@ -41,7 +43,7 @@ pub fn build(builder: *std.Build) void {
     const steps = create_steps(builder);
 
     const filters = builder.option(
-        []const []const u8,
+        TestFilters,
         "test-filter",
         "Skip tests that do not match any filter",
     ) orelse &.{};
@@ -114,6 +116,8 @@ fn add_daemon(
     target: std.Build.ResolvedTarget,
     optimize: std.lang.Optimize,
 ) void {
+    if (target.query.os_tag) |os_tag| assert(target.result.os.tag == os_tag);
+
     const native = target.result.os.tag == .linux;
     const resolved = if (native) target else builder.resolveTargetQuery(linux_query);
 
@@ -134,7 +138,7 @@ fn add_unit_tests(
     builder: *std.Build,
     steps: *const Steps,
     optimize: std.lang.Optimize,
-    filters: []const []const u8,
+    filters: TestFilters,
 ) void {
     const module = builder.createModule(.{
         .root_source_file = builder.path("src/unit_tests.zig"),
@@ -157,7 +161,7 @@ fn add_fake_tests(
     builder: *std.Build,
     steps: *const Steps,
     optimize: std.lang.Optimize,
-    filters: []const []const u8,
+    filters: TestFilters,
 ) void {
     const module = builder.createModule(.{
         .root_source_file = builder.path("src/fake_tests.zig"),
@@ -179,7 +183,7 @@ fn add_linux_tests(
     builder: *std.Build,
     steps: *const Steps,
     optimize: std.lang.Optimize,
-    filters: []const []const u8,
+    filters: TestFilters,
 ) void {
     if (builder.graph.host.result.os.tag != .linux) {
         return;
@@ -234,8 +238,10 @@ fn add_windows_tests(
     steps: *const Steps,
     target: std.Build.ResolvedTarget,
     optimize: std.lang.Optimize,
-    filters: []const []const u8,
+    filters: TestFilters,
 ) void {
+    if (target.query.os_tag) |os_tag| assert(target.result.os.tag == os_tag);
+
     const resolved = if (target.result.os.tag == .windows)
         target
     else
@@ -301,6 +307,9 @@ fn add_examples(
     target: std.Build.ResolvedTarget,
     optimize: std.lang.Optimize,
 ) void {
+    assert(nimble.resolved_target != null);
+    assert(nimble.resolved_target.?.result.os.tag == target.result.os.tag);
+
     const windows = target.result.os.tag == .windows;
 
     add_example_directory(builder, steps, nimble, target, optimize, example_directory, .installed);
@@ -399,6 +408,8 @@ fn add_example_run(
     exe: *std.Build.Step.Compile,
     name: []const u8,
 ) void {
+    assert(std.mem.eql(u8, exe.name, name));
+
     const install = builder.addInstallArtifact(exe, .{});
 
     steps.examples.dependOn(&install.step);

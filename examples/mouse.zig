@@ -235,11 +235,7 @@ const App = struct {
 pub fn main(init: std.process.Init) !void {
     var runtime: nimble.Runtime = undefined;
 
-    try runtime.init(.{
-        .mode = .grab,
-        .wayland_display = init.environ_map.get("WAYLAND_DISPLAY"),
-        .xdg_runtime_dir = init.environ_map.get("XDG_RUNTIME_DIR"),
-    });
+    try runtime.init(.{ .mode = .grab, .environ = init.minimal.environ });
 
     defer runtime.deinit();
 

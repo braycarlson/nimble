@@ -69,6 +69,9 @@ pub const Entry = struct {
         comptime Platform: type,
         backend: ?*const Platform,
     ) bool {
+        const filtered = entry.base.filter.is_active();
+        if (filtered) assert(backend != null);
+
         return entry.base.matches_filter(Platform, backend);
     }
 };

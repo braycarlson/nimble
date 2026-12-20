@@ -11,6 +11,11 @@ pub const bits_per_flag: u8 = 128;
 pub const key_count_max: u32 = 256;
 pub const active_count_max: u8 = 32;
 
+const sides_alt = [2]Keycode{ .alt_left, .alt_right };
+const sides_control = [2]Keycode{ .control_left, .control_right };
+const sides_shift = [2]Keycode{ .shift_left, .shift_right };
+const sides_super = [2]Keycode{ .super_left, .super_right };
+
 pub const Keyboard = struct {
     flags: [flag_count]u128 = .{ 0, 0 },
     keys_active: [active_count_max]Keycode = @splat(.silent),
@@ -303,6 +308,35 @@ pub const Keyboard = struct {
         keyboard.clear_bit(Keycode.super);
     }
 };
+
+pub fn modifiers_held(comptime Platform: type, backend: *const Platform) modifier.Set {
+    const snapshot = backend.state_capture();
+
+    const held = modifier.Set.from(.{
+        .ctrl = is_either_down(Platform, backend, &snapshot, &sides_control),
+        .alt = is_either_down(Platform, backend, &snapshot, &sides_alt),
+        .shift = is_either_down(Platform, backend, &snapshot, &sides_shift),
+        .win = is_either_down(Platform, backend, &snapshot, &sides_super),
+    });
+
+    assert(held.flags <= modifier.flag_all);
+
+    return held;
+}
+
+fn is_either_down(
+    comptime Platform: type,
+    backend: *const Platform,
+    snapshot: *const Platform.Snapshot,
+    sides: *const [2]Keycode,
+) bool {
+    assert(sides[0].is_modifier());
+    assert(sides[1].is_modifier());
+
+    if (backend.state_is_key_down_at(snapshot, sides[0])) return true;
+
+    return backend.state_is_key_down_at(snapshot, sides[1]);
+}
 
 const testing = std.testing;
 

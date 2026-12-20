@@ -36,6 +36,8 @@ pub fn BindBuilderType(comptime HookType: type) type {
             owner: *Owner,
             comptime callback: fn (*Owner, *const MouseEvent) Response,
         ) CapacityError!HookType.Binding {
+            assert(instance.filter.is_valid());
+
             const wrapper = struct {
                 fn invoke(pointer: *anyopaque, event: *const MouseEvent) Response {
                     const typed: *Owner = @ptrCast(@alignCast(pointer));

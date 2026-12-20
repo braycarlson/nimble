@@ -6,6 +6,10 @@ pub const BOOL = i32;
 pub const WPARAM = usize;
 pub const LPARAM = isize;
 pub const LRESULT = isize;
+pub const DWORD = u32;
+pub const INT = c_int;
+pub const LONG = i32;
+pub const ULONG_PTR = usize;
 
 pub const HWND = *opaque {};
 pub const HHOOK = *opaque {};
@@ -84,21 +88,65 @@ pub const WH_MOUSE_LL: WINDOWS_HOOK_ID = 14;
 pub const HOOKPROC = *const fn (i32, WPARAM, LPARAM) callconv(.c) LRESULT;
 pub const TIMERPROC = ?*const fn (?HWND, u32, usize, u32) callconv(.c) void;
 pub const MONITORENUMPROC = *const fn (?HMONITOR, ?HDC, ?*RECT, LPARAM) callconv(.c) BOOL;
+pub const WNDPROC = *const fn (HWND, u32, WPARAM, LPARAM) callconv(.c) LRESULT;
+
+pub const CREATESTRUCTW = extern struct {
+    lpCreateParams: ?*anyopaque,
+    hInstance: ?HINSTANCE,
+    hMenu: ?*anyopaque,
+    hwndParent: ?HWND,
+    cy: i32,
+    cx: i32,
+    y: i32,
+    x: i32,
+    style: i32,
+    lpszName: ?[*:0]const u16,
+    lpszClass: ?[*:0]const u16,
+    dwExStyle: u32,
+};
+
+pub const DROPFILES = extern struct {
+    pFiles: DWORD,
+    pt: POINT,
+    fNC: BOOL,
+    fWide: BOOL,
+};
+
+pub const WNDCLASSEXW = extern struct {
+    cbSize: u32,
+    style: u32,
+    lpfnWndProc: WNDPROC,
+    cbClsExtra: i32,
+    cbWndExtra: i32,
+    hInstance: ?HINSTANCE,
+    hIcon: ?*anyopaque,
+    hCursor: ?*anyopaque,
+    hbrBackground: ?*anyopaque,
+    lpszMenuName: ?[*:0]const u16,
+    lpszClassName: [*:0]const u16,
+    hIconSm: ?*anyopaque,
+};
 
 pub const CLIPBOARD_FORMAT = enum(u32) {
     UNICODETEXT = 13,
+    HDROP = 15,
     _,
 };
 
+pub const CF_HDROP = CLIPBOARD_FORMAT.HDROP;
 pub const CF_UNICODETEXT = CLIPBOARD_FORMAT.UNICODETEXT;
 
 pub const WIN32_ERROR = enum(u32) {
     NO_ERROR = 0,
+    CLASS_ALREADY_EXISTS = 1410,
     _,
 };
 
 pub const GLOBAL_ALLOC_FLAGS = u32;
 pub const GMEM_MOVEABLE: GLOBAL_ALLOC_FLAGS = 0x0002;
+pub const GMEM_ZEROINIT: GLOBAL_ALLOC_FLAGS = 0x0040;
+pub const GWLP_USERDATA: i32 = -21;
+pub const HWND_MESSAGE: isize = -3;
 
 pub const SEND_MESSAGE_TIMEOUT_FLAGS = u32;
 pub const SMTO_ABORTIFHUNG: SEND_MESSAGE_TIMEOUT_FLAGS = 0x0002;
@@ -127,6 +175,11 @@ pub const WM_KEYUP: u32 = 0x0101;
 pub const WM_CHAR: u32 = 0x0102;
 pub const WM_SYSKEYDOWN: u32 = 0x0104;
 pub const WM_QUIT: u32 = 0x0012;
+pub const WM_NCCREATE: u32 = 0x0081;
+pub const WM_RENDERFORMAT: u32 = 0x0305;
+pub const WM_RENDERALLFORMATS: u32 = 0x0306;
+pub const WM_DESTROYCLIPBOARD: u32 = 0x0307;
+pub const WM_APP: u32 = 0x8000;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
 pub const WM_LBUTTONUP: u32 = 0x0202;
@@ -148,6 +201,9 @@ comptime {
     assert(@sizeOf(RECT) == 16);
     assert(@sizeOf(KBDLLHOOKSTRUCT_FLAGS) == 4);
     assert(@sizeOf(MONITORINFO) == 40);
+    assert(@sizeOf(DROPFILES) == 20);
+    assert(@sizeOf(WNDCLASSEXW) == 80);
+    assert(@offsetOf(CREATESTRUCTW, "lpCreateParams") == 0);
     assert(@offsetOf(MONITORINFO, "rcWork") == 20);
     assert(@offsetOf(WINDOWPLACEMENT, "showCmd") == 8);
     assert(WH_KEYBOARD_LL == 13);
@@ -317,6 +373,53 @@ pub extern "user32" fn EmptyClipboard() callconv(.c) BOOL;
 pub extern "user32" fn GetClipboardData(uFormat: u32) callconv(.c) ?*anyopaque;
 
 pub extern "user32" fn SetClipboardData(uFormat: u32, hMem: ?*anyopaque) callconv(.c) ?*anyopaque;
+pub extern "user32" fn GetClipboardOwner() callconv(.c) ?HWND;
+pub extern "user32" fn RegisterClipboardFormatW(lpszFormat: [*:0]const u16) callconv(.c) u32;
+pub extern "user32" fn RegisterClassExW(lpwcx: *const WNDCLASSEXW) callconv(.c) u16;
+
+pub extern "user32" fn UnregisterClassW(
+    lpClassName: [*:0]const u16,
+    hInstance: ?HINSTANCE,
+) callconv(.c) BOOL;
+
+pub extern "user32" fn CreateWindowExW(
+    dwExStyle: u32,
+    lpClassName: [*:0]const u16,
+    lpWindowName: ?[*:0]const u16,
+    dwStyle: u32,
+    X: i32,
+    Y: i32,
+    nWidth: i32,
+    nHeight: i32,
+    hWndParent: ?HWND,
+    hMenu: ?*anyopaque,
+    hInstance: ?HINSTANCE,
+    lpParam: ?*anyopaque,
+) callconv(.c) ?HWND;
+
+pub extern "user32" fn DestroyWindow(hWnd: HWND) callconv(.c) BOOL;
+
+pub extern "user32" fn DefWindowProcW(
+    hWnd: HWND,
+    Msg: u32,
+    wParam: WPARAM,
+    lParam: LPARAM,
+) callconv(.c) LRESULT;
+
+pub extern "user32" fn SetWindowLongPtrW(
+    hWnd: HWND,
+    nIndex: i32,
+    dwNewLong: isize,
+) callconv(.c) isize;
+
+pub extern "user32" fn GetWindowLongPtrW(hWnd: HWND, nIndex: i32) callconv(.c) isize;
+
+pub extern "user32" fn PostMessageW(
+    hWnd: ?HWND,
+    Msg: u32,
+    wParam: WPARAM,
+    lParam: LPARAM,
+) callconv(.c) BOOL;
 
 const testing = std.testing;
 

@@ -10,6 +10,8 @@ const Response = nimble.Response;
 const poll_timeout_ms: u32 = 100;
 
 fn report(label: []const u8, err: anyerror) void {
+    assert(label.len > 0);
+
     std.debug.print("{s} failed: {s}\n", .{ label, @errorName(err) });
 }
 

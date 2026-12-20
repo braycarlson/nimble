@@ -118,9 +118,20 @@ pub const Connection = struct {
         assert(connection.is_open());
         assert(bytes.len >= wire.header_bytes);
 
-        const written = linux.write(connection.fd, bytes.ptr, bytes.len);
+        const written = linux.sendto(
+            connection.fd,
+            bytes.ptr,
+            bytes.len,
+            linux.MSG.NOSIGNAL,
+            null,
+            0,
+        );
 
         if (linux.errno(written) != .SUCCESS) {
+            return Error.WriteFailed;
+        }
+
+        if (written != bytes.len) {
             return Error.WriteFailed;
         }
     }
@@ -146,6 +157,9 @@ pub const Connection = struct {
     pub fn bind(connection: *Connection, global: Global, version: u32) Error!u32 {
         assert(connection.registry >= 2);
         assert(global.interface_len > 0);
+
+        if (version == 0) return Error.ProtocolError;
+        if (version > global.version) return Error.ProtocolError;
 
         const id = connection.allocate_id();
 
@@ -379,6 +393,18 @@ test "socket_path refuses an empty or oversized display" {
 
 test "connect refuses an empty path without touching a socket" {
     try testing.expectError(Error.NoDisplay, connect(""));
+}
+
+test "bind refuses a version the global does not advertise" {
+    var connection = Connection{ .registry = 2 };
+    var global = Global{ .name = 7, .version = 1 };
+
+    @memcpy(global.interface[0.."wl_seat".len], "wl_seat");
+
+    global.interface_len = "wl_seat".len;
+
+    try testing.expectError(Error.ProtocolError, connection.bind(global, 0));
+    try testing.expectError(Error.ProtocolError, connection.bind(global, 2));
 }
 
 test "an empty registry finds nothing" {

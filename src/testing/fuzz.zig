@@ -26,10 +26,13 @@ comptime {
 }
 
 pub fn parse_seed(text: []const u8) Error!u64 {
-    assert(text.len > 0);
+    if (text.len == 0) return Error.InvalidSeed;
 
     if (text.len == commit_hash_len) {
         const hash = std.fmt.parseUnsigned(u160, text, 16) catch return Error.InvalidSeed;
+
+        comptime assert(std.math.log10_int(@as(u64, std.math.maxInt(u64))) + 1 < commit_hash_len);
+
         return @truncate(hash);
     }
 
@@ -219,6 +222,7 @@ test "parse_seed commit hash" {
 }
 
 test "parse_seed rejects garbage" {
+    try testing.expectError(Error.InvalidSeed, parse_seed(""));
     try testing.expectError(Error.InvalidSeed, parse_seed("not_a_number"));
     try testing.expectError(Error.InvalidSeed, parse_seed("-1"));
 }

@@ -65,16 +65,16 @@ pub fn BlockListType(comptime capacity: u32) type {
         }
 
         pub fn remove(instance: *Instance, entry: Entry) RequestError!void {
+            if (@backingInt(entry) >= capacity) {
+                return error.HandleUnknown;
+            }
+
             instance.mutex.lock();
             defer instance.mutex.unlock();
 
             assert(instance.count <= capacity);
 
             const slot = @backingInt(entry);
-
-            if (slot >= capacity) {
-                return error.HandleUnknown;
-            }
 
             if (instance.blocked[slot] == null) {
                 return error.HandleUnknown;

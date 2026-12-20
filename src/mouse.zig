@@ -174,6 +174,8 @@ const Counter = struct {
 const left_down = MouseEvent.from_button(.{ .button = .left, .down = true }, .{});
 
 fn runtime_create(options: platform.Options) !*FakeRuntime {
+    assert(options.is_valid());
+
     const runtime = try testing.allocator.create(FakeRuntime);
     errdefer testing.allocator.destroy(runtime);
 

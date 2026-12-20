@@ -2,5 +2,6 @@
 .tigerstyle_cache/
 .zig-cache/
 __pycache__/
+site/
 zig-out/
 zig-pkg/

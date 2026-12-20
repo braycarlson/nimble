@@ -2,6 +2,7 @@ const std = @import("std");
 
 const Clipboard = @import("clipboard.zig");
 const device = @import("device.zig");
+const Display = @import("display.zig");
 const evdev = @import("evdev.zig");
 const Hotplug = @import("hotplug.zig");
 const interface = @import("../interface.zig");
@@ -18,6 +19,7 @@ const linux = std.os.linux;
 const log = std.log.scoped(.nimble);
 const posix = std.posix;
 
+const Descriptor = posix.fd_t;
 const Mode = interface.Mode;
 const Options = interface.Options;
 const ReleaseCallback = interface.ReleaseCallback;
@@ -36,6 +38,7 @@ const Runtime = @This();
 
 pub const Peers = struct {
     clipboard: *Clipboard,
+    display: *Display,
     hotplug: *Hotplug,
     monitor: *Monitor,
     rescue: *Rescue,
@@ -46,15 +49,11 @@ pub const Peers = struct {
 
 pub const Error = error{
     DevicesMissing,
-    DisplayInvalid,
     EpollFailed,
     InputGroupMissing,
     SynthesisUnavailable,
     UinputInaccessible,
 };
-
-const display_default = "wayland-0";
-const display_bytes_max: u16 = Monitor.socket_bytes_max;
 
 const discard_batch_max: u16 = 64;
 const discard_reads_max: u8 = 64;
@@ -101,6 +100,7 @@ pub const Session = struct {
     inputs: device.List = .{},
     keyboard_out: uinput.Device = .{},
     mouse_out: uinput.Device = .{},
+    tablet_out: uinput.Device = .{},
     options: Options = .{},
     claim: device.Claim = .{},
     epoll: posix.fd_t = -1,
@@ -128,7 +128,9 @@ pub const Session = struct {
     }
 
     pub fn synthesises(session: *const Session) bool {
-        return session.keyboard_out.is_open() and session.mouse_out.is_open();
+        if (!session.keyboard_out.is_open()) return false;
+        if (!session.mouse_out.is_open()) return false;
+        return session.tablet_out.is_open();
     }
 };
 
@@ -138,11 +140,12 @@ pub fn open(runtime: *Runtime, requested: Options, handler: Suspension.Handler) 
     assert(runtime.session.epoll < 0);
 
     try probe();
-    try runtime.configure_display(&requested);
+
+    runtime.peers.display.read(requested.environ);
+    runtime.peers.monitor.invalidate();
 
     runtime.session.options = requested;
-    runtime.session.options.wayland_display = null;
-    runtime.session.options.xdg_runtime_dir = null;
+    runtime.session.options.environ = .empty;
     runtime.grab_wanted = requested.mode == .grab;
 
     runtime.regrab_requested.store(false, .seq_cst);
@@ -150,9 +153,13 @@ pub fn open(runtime: *Runtime, requested: Options, handler: Suspension.Handler) 
 
     try runtime.open_synthesis();
 
+    runtime.session.inputs.relay_stamp_ms = runtime.session.mouse_out.stamp_ms;
+    runtime.session.inputs.relaying = runtime.session.synthesises();
     runtime.claim_own();
 
     try runtime.open_epoll();
+
+    runtime.session.inputs.epoll = runtime.session.epoll;
     try runtime.open_devices(true);
 
     runtime.register_hotplug();
@@ -164,6 +171,7 @@ pub fn open(runtime: *Runtime, requested: Options, handler: Suspension.Handler) 
     };
 
     runtime.peers.timer.set_watch(timer_watch) catch return Error.EpollFailed;
+    runtime.peers.clipboard.set_watch(timer_watch);
 
     runtime.peers.rescue.share_open();
     runtime.peers.suspension.install(handler);
@@ -178,6 +186,7 @@ pub fn open(runtime: *Runtime, requested: Options, handler: Suspension.Handler) 
 pub fn close(runtime: *Runtime) void {
     runtime.peers.suspension.uninstall();
     runtime.peers.timer.clear_watch();
+    runtime.peers.clipboard.clear_watch();
 
     _ = device.ungrab_all(&runtime.session.inputs);
 
@@ -187,6 +196,7 @@ pub fn close(runtime: *Runtime) void {
 
     runtime.session.keyboard_out.destroy();
     runtime.session.mouse_out.destroy();
+    runtime.session.tablet_out.destroy();
 
     runtime.peers.hotplug.close();
     runtime.peers.state.clear_sources();
@@ -197,11 +207,15 @@ pub fn close(runtime: *Runtime) void {
         runtime.session.epoll = -1;
     }
 
+    runtime.session.inputs.epoll = -1;
+    runtime.session.inputs.relaying = false;
+
     runtime.peers.rescue.reset();
     runtime.peers.rescue.share_close();
 
-    runtime.peers.clipboard.unconfigure();
-    runtime.peers.monitor.unconfigure();
+    runtime.peers.clipboard.reset();
+    runtime.peers.monitor.invalidate();
+    runtime.peers.display.* = .{};
 
     runtime.session.options = .{};
     runtime.session.reselect_ms = 0;
@@ -444,57 +458,6 @@ fn probe() Error!void {
     };
 }
 
-fn display_configured(options: *const Options) bool {
-    if (options.wayland_display != null) return true;
-    return options.xdg_runtime_dir != null;
-}
-
-fn display_path(options: *const Options, buffer: *[display_bytes_max]u8) Error![]const u8 {
-    assert(display_configured(options));
-
-    const display = options.wayland_display orelse display_default;
-
-    if (display.len == 0) {
-        return Error.DisplayInvalid;
-    }
-
-    if (display[0] == '/') {
-        if (display.len >= display_bytes_max) return Error.DisplayInvalid;
-        return display;
-    }
-
-    const directory = options.xdg_runtime_dir orelse return Error.DisplayInvalid;
-
-    const path = std.mem.print(buffer, "{s}/{s}", .{ directory, display }) catch {
-        return Error.DisplayInvalid;
-    };
-
-    if (path.len >= display_bytes_max) {
-        return Error.DisplayInvalid;
-    }
-
-    assert(path.len > display.len);
-
-    return path;
-}
-
-fn configure_display(runtime: *Runtime, options: *const Options) Error!void {
-    if (!display_configured(options)) return;
-
-    var buffer: [display_bytes_max]u8 = undefined;
-
-    const path = try display_path(options, &buffer);
-
-    assert(path.len > 0);
-    assert(path.len < display_bytes_max);
-
-    const clipboard_configured = runtime.peers.clipboard.configure(path);
-    const monitor_configured = runtime.peers.monitor.configure(path);
-
-    assert(clipboard_configured);
-    assert(monitor_configured);
-}
-
 fn open_epoll(runtime: *Runtime) Error!void {
     assert(runtime.session.epoll < 0);
 
@@ -521,6 +484,10 @@ fn open_synthesis(runtime: *Runtime) Error!void {
     };
 
     runtime.session.mouse_out = uinput.create(.mouse, role) catch {
+        return Error.SynthesisUnavailable;
+    };
+
+    runtime.session.tablet_out = uinput.create(.tablet, .inject) catch {
         return Error.SynthesisUnavailable;
     };
 
@@ -644,9 +611,14 @@ fn ensure_kind(runtime: *Runtime, kind: device.Kind) void {
     }
 
     const direct = runtime.session.inputs.count_grabbed_origin(kind, .direct);
+    const chained = runtime.session.inputs.count_grabbed_origin(kind, .sibling);
 
     if (direct > 0) {
         runtime.extend_direct(kind);
+    }
+
+    if (chained > 0) {
+        device.chain_extend(&runtime.session.inputs, kind);
     }
 
     _ = device.close_where(&runtime.session.inputs, kind, .not_grabbed);
@@ -1062,7 +1034,7 @@ pub fn watch(runtime: *Runtime, fd: posix.fd_t) Error!void {
     }
 }
 
-pub fn unwatch(runtime: *Runtime, fd: posix.fd_t) void {
+pub fn unwatch(runtime: *Runtime, fd: Descriptor) void {
     if (runtime.session.epoll < 0) return;
     if (fd < 0) return;
 
@@ -1201,38 +1173,4 @@ test "the chain lock path is bounded and null terminated" {
     try testing.expect(length > 0);
     try testing.expect(length < chain_lock_path_bytes_max);
     try testing.expect(std.mem.find(u8, path[0..length], "nimble-chain") != null);
-}
-
-test "the display path joins the runtime directory and the display name" {
-    var buffer: [display_bytes_max]u8 = undefined;
-
-    try testing.expect(!display_configured(&.{}));
-
-    const joined = try display_path(&.{
-        .wayland_display = "wayland-1",
-        .xdg_runtime_dir = "/run/user/1000",
-    }, &buffer);
-
-    try testing.expectEqualStrings("/run/user/1000/wayland-1", joined);
-
-    const defaulted = try display_path(&.{ .xdg_runtime_dir = "/run/user/1000" }, &buffer);
-
-    try testing.expectEqualStrings("/run/user/1000/wayland-0", defaulted);
-
-    const absolute = try display_path(&.{ .wayland_display = "/tmp/wayland-9" }, &buffer);
-
-    try testing.expectEqualStrings("/tmp/wayland-9", absolute);
-}
-
-test "a display path that cannot name a socket is a request error" {
-    var buffer: [display_bytes_max]u8 = undefined;
-
-    const long: [display_bytes_max]u8 = @splat('d');
-    const relative = display_path(&.{ .wayland_display = "wayland-0" }, &buffer);
-    const empty = display_path(&.{ .wayland_display = "" }, &buffer);
-    const oversized = display_path(&.{ .wayland_display = "w", .xdg_runtime_dir = &long }, &buffer);
-
-    try testing.expectError(Error.DisplayInvalid, relative);
-    try testing.expectError(Error.DisplayInvalid, empty);
-    try testing.expectError(Error.DisplayInvalid, oversized);
 }

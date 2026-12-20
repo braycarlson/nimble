@@ -10,22 +10,69 @@ pub const EV_KEY: u16 = 0x01;
 pub const EV_REL: u16 = 0x02;
 pub const EV_ABS: u16 = 0x03;
 pub const EV_MSC: u16 = 0x04;
+pub const EV_SW: u16 = 0x05;
+pub const EV_LED: u16 = 0x11;
 pub const SYN_REPORT: u16 = 0;
 pub const SYN_DROPPED: u16 = 3;
 pub const MSC_SCAN: u16 = 0x04;
+pub const MSC_TIMESTAMP: u16 = 0x05;
+pub const MSC_MAX: u16 = 0x07;
+pub const MSC_BYTES: u16 = (MSC_MAX / 8) + 1;
 pub const REL_X: u16 = 0x00;
 pub const REL_Y: u16 = 0x01;
 pub const REL_HWHEEL: u16 = 0x06;
 pub const REL_WHEEL: u16 = 0x08;
 pub const REL_MISC: u16 = 0x09;
+pub const REL_WHEEL_HI_RES: u16 = 0x0B;
+pub const REL_HWHEEL_HI_RES: u16 = 0x0C;
+pub const LED_MAX: u16 = 0x0F;
+pub const LED_BYTES: u16 = (LED_MAX / 8) + 1;
+pub const SW_MAX: u16 = 0x11;
+pub const SW_BYTES: u16 = (SW_MAX / 8) + 1;
 pub const ABS_X: u16 = 0x00;
 pub const ABS_Y: u16 = 0x01;
 pub const ABS_RANGE_MAX: i32 = 65535;
+pub const ABS_MT_SLOT: u16 = 0x2F;
+pub const ABS_MT_FIRST: u16 = 0x30;
+pub const ABS_MT_POSITION_X: u16 = 0x35;
+pub const ABS_MT_POSITION_Y: u16 = 0x36;
+pub const ABS_MT_TOOL_TYPE: u16 = 0x37;
+pub const ABS_MT_TRACKING_ID: u16 = 0x39;
+pub const ABS_MT_LAST: u16 = 0x3D;
+pub const ABS_MAX: u16 = 0x3F;
+pub const ABS_BYTES: u16 = (ABS_MAX / 8) + 1;
+pub const MT_SLOT_COUNT_MAX: u8 = 16;
+pub const MT_TOOL_FINGER: i32 = 0x00;
+pub const MT_TOOL_PALM: i32 = 0x02;
+pub const BTN_MISC: u16 = 0x100;
+pub const BTN_0: u16 = 0x100;
+pub const BTN_MOUSE: u16 = 0x110;
 pub const BTN_LEFT: u16 = 0x110;
 pub const BTN_RIGHT: u16 = 0x111;
 pub const BTN_MIDDLE: u16 = 0x112;
 pub const BTN_SIDE: u16 = 0x113;
 pub const BTN_EXTRA: u16 = 0x114;
+pub const BTN_FORWARD: u16 = 0x115;
+pub const BTN_BACK: u16 = 0x116;
+pub const BTN_JOYSTICK: u16 = 0x120;
+pub const BTN_DIGI: u16 = 0x140;
+pub const BTN_TOOL_PEN: u16 = 0x140;
+pub const BTN_TOOL_FINGER: u16 = 0x145;
+pub const BTN_TOOL_QUINTTAP: u16 = 0x148;
+pub const BTN_TOUCH: u16 = 0x14A;
+pub const BTN_STYLUS: u16 = 0x14B;
+pub const BTN_STYLUS2: u16 = 0x14C;
+pub const BTN_TOOL_DOUBLETAP: u16 = 0x14D;
+pub const BTN_TOOL_TRIPLETAP: u16 = 0x14E;
+pub const BTN_TOOL_QUADTAP: u16 = 0x14F;
+pub const BTN_WHEEL: u16 = 0x150;
+pub const KEY_OK: u16 = 0x160;
+pub const BTN_TRIGGER_HAPPY: u16 = 0x2C0;
+pub const BTN_TRIGGER_HAPPY_LAST: u16 = 0x2E7;
+pub const INPUT_PROP_POINTER: u16 = 0x00;
+pub const INPUT_PROP_DIRECT: u16 = 0x01;
+pub const INPUT_PROP_MAX: u16 = 0x1F;
+pub const PROP_BYTES: u16 = (INPUT_PROP_MAX / 8) + 1;
 pub const KEY_MAX: u16 = 0x2FF;
 pub const KEY_BYTES: u16 = (KEY_MAX / 8) + 1;
 pub const KEY_UNKNOWN: u16 = 240;
@@ -41,8 +88,10 @@ pub const Error = error{
     GrabFailed,
     QueryFailed,
     ReadFailed,
+    WriteFailed,
 };
 
+pub const BUS_HOST: u16 = 0x19;
 pub const BUS_VIRTUAL: u16 = 0x06;
 
 pub const InputId = extern struct {
@@ -59,6 +108,15 @@ pub const InputId = extern struct {
 
         return bus and vendor and product and version;
     }
+};
+
+pub const AbsoluteInfo = extern struct {
+    value: i32,
+    minimum: i32,
+    maximum: i32,
+    fuzz: i32,
+    flat: i32,
+    resolution: i32,
 };
 
 pub const Event = extern struct {
@@ -83,6 +141,17 @@ comptime {
     assert(KEY_BYTES == 96);
     assert(EV_KEY == 1);
     assert(KEY_UNKNOWN < BTN_LEFT);
+    assert(ABS_MT_SLOT + 1 == ABS_MT_FIRST);
+    assert(ABS_MT_TRACKING_ID > ABS_MT_FIRST);
+    assert(ABS_MT_TRACKING_ID < ABS_MT_LAST);
+    assert(ABS_MT_LAST < ABS_MAX);
+    assert(BTN_TOOL_FINGER < BTN_TOUCH);
+    assert(BTN_MOUSE + 0x10 == BTN_JOYSTICK);
+    assert(BTN_DIGI + 0x10 == BTN_WHEEL);
+    assert(BTN_TRIGGER_HAPPY_LAST < KEY_MAX);
+    assert(LED_BYTES == 2);
+    assert(SW_BYTES == 3);
+    assert(@sizeOf(MultitouchSlots) == 4 + 4 * @as(usize, MT_SLOT_COUNT_MAX));
 }
 
 const EVIOCGID = linux.IOCTL.IOR('E', 0x02, InputId);
@@ -91,11 +160,31 @@ const EVIOCGNAME = linux.IOCTL.IOR('E', 0x06, [NAME_BYTES]u8);
 const EVIOCGKEY = linux.IOCTL.IOR('E', 0x18, [KEY_BYTES]u8);
 const EVIOCGBIT_KEY = linux.IOCTL.IOR('E', 0x20 + @as(u8, @intCast(EV_KEY)), [KEY_BYTES]u8);
 const EVIOCGBIT_REL = linux.IOCTL.IOR('E', 0x20 + @as(u8, @intCast(EV_REL)), [REL_BYTES]u8);
+const EVIOCGBIT_ABS = linux.IOCTL.IOR('E', 0x20 + @as(u8, @intCast(EV_ABS)), [ABS_BYTES]u8);
+const EVIOCGBIT_MSC = linux.IOCTL.IOR('E', 0x20 + @as(u8, @intCast(EV_MSC)), [MSC_BYTES]u8);
+const EVIOCGBIT_SW = linux.IOCTL.IOR('E', 0x20 + @as(u8, @intCast(EV_SW)), [SW_BYTES]u8);
+const EVIOCGBIT_LED = linux.IOCTL.IOR('E', 0x20 + @as(u8, @intCast(EV_LED)), [LED_BYTES]u8);
+const EVIOCGLED = linux.IOCTL.IOR('E', 0x19, [LED_BYTES]u8);
+const EVIOCGSW = linux.IOCTL.IOR('E', 0x1B, [SW_BYTES]u8);
+const EVIOCGPROP = linux.IOCTL.IOR('E', 0x09, [PROP_BYTES]u8);
+const EVIOCGMTSLOTS = linux.IOCTL.IOR('E', 0x0A, MultitouchSlots);
+
+const MultitouchSlots = extern struct {
+    code: u32,
+    values: [MT_SLOT_COUNT_MAX]i32,
+};
 
 pub fn open_read(path: [*:0]const u8) Error!posix.fd_t {
     assert(path[0] != 0);
 
     const flags = posix.O{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true };
+    return posix.openatZ(posix.AT.FDCWD, path, flags, 0) catch Error.DeviceUnreadable;
+}
+
+pub fn open_read_write(path: [*:0]const u8) Error!posix.fd_t {
+    assert(path[0] != 0);
+
+    const flags = posix.O{ .ACCMODE = .RDWR, .NONBLOCK = true, .CLOEXEC = true };
     return posix.openatZ(posix.AT.FDCWD, path, flags, 0) catch Error.DeviceUnreadable;
 }
 
@@ -159,6 +248,133 @@ pub fn rel_bits(fd: posix.fd_t, bits: *[REL_BYTES]u8) Error!void {
     if (linux.errno(status) != .SUCCESS) {
         return Error.QueryFailed;
     }
+}
+
+pub fn abs_bits(fd: posix.fd_t, bits: *[ABS_BYTES]u8) Error!void {
+    assert(fd >= 0);
+
+    const status = linux.ioctl(fd, EVIOCGBIT_ABS, @intFromPtr(bits));
+
+    if (linux.errno(status) != .SUCCESS) {
+        return Error.QueryFailed;
+    }
+}
+
+pub fn abs_info(fd: posix.fd_t, axis: u16) Error!AbsoluteInfo {
+    assert(fd >= 0);
+    assert(axis <= ABS_MAX);
+
+    var info: AbsoluteInfo = undefined;
+
+    const status = linux.ioctl(fd, abs_request(axis), @intFromPtr(&info));
+
+    if (linux.errno(status) != .SUCCESS) {
+        return Error.QueryFailed;
+    }
+
+    return info;
+}
+
+fn abs_request(axis: u16) u32 {
+    assert(axis <= ABS_MAX);
+
+    const number: u8 = @intCast(0x40 + axis);
+
+    return linux.IOCTL.IOR('E', number, AbsoluteInfo);
+}
+
+pub fn msc_bits(fd: posix.fd_t, bits: *[MSC_BYTES]u8) Error!void {
+    assert(fd >= 0);
+
+    const status = linux.ioctl(fd, EVIOCGBIT_MSC, @intFromPtr(bits));
+
+    if (linux.errno(status) != .SUCCESS) {
+        return Error.QueryFailed;
+    }
+}
+
+pub fn led_bits(fd: posix.fd_t, bits: *[LED_BYTES]u8) Error!void {
+    assert(fd >= 0);
+
+    const status = linux.ioctl(fd, EVIOCGBIT_LED, @intFromPtr(bits));
+
+    if (linux.errno(status) != .SUCCESS) {
+        return Error.QueryFailed;
+    }
+}
+
+pub fn switch_bits(fd: posix.fd_t, bits: *[SW_BYTES]u8) Error!void {
+    assert(fd >= 0);
+
+    const status = linux.ioctl(fd, EVIOCGBIT_SW, @intFromPtr(bits));
+
+    if (linux.errno(status) != .SUCCESS) {
+        return Error.QueryFailed;
+    }
+}
+
+pub fn led_state(fd: posix.fd_t, bits: *[LED_BYTES]u8) Error!void {
+    assert(fd >= 0);
+
+    const status = linux.ioctl(fd, EVIOCGLED, @intFromPtr(bits));
+
+    if (linux.errno(status) != .SUCCESS) {
+        return Error.QueryFailed;
+    }
+}
+
+pub fn switch_state(fd: posix.fd_t, bits: *[SW_BYTES]u8) Error!void {
+    assert(fd >= 0);
+
+    const status = linux.ioctl(fd, EVIOCGSW, @intFromPtr(bits));
+
+    if (linux.errno(status) != .SUCCESS) {
+        return Error.QueryFailed;
+    }
+}
+
+pub fn write_event(fd: posix.fd_t, kind: u16, code: u16, value: i32) Error!void {
+    assert(fd >= 0);
+    assert(kind != EV_SYN or code == SYN_REPORT);
+
+    const event = Event{
+        .time = .{ .sec = 0, .usec = 0 },
+        .type = kind,
+        .code = code,
+        .value = value,
+    };
+
+    const bytes = std.mem.asBytes(&event);
+    const written = linux.write(fd, bytes.ptr, bytes.len);
+
+    if (linux.errno(written) != .SUCCESS) return Error.WriteFailed;
+    if (written != bytes.len) return Error.WriteFailed;
+}
+
+pub fn prop_bits(fd: posix.fd_t, bits: *[PROP_BYTES]u8) Error!void {
+    assert(fd >= 0);
+
+    const status = linux.ioctl(fd, EVIOCGPROP, @intFromPtr(bits));
+
+    if (linux.errno(status) != .SUCCESS) {
+        return Error.QueryFailed;
+    }
+}
+
+pub fn mt_slots(fd: posix.fd_t, axis: u16, values: *[MT_SLOT_COUNT_MAX]i32) Error!void {
+    assert(fd >= 0);
+    assert(axis >= ABS_MT_FIRST);
+    assert(axis <= ABS_MT_LAST);
+
+    var request = MultitouchSlots{ .code = axis, .values = @splat(0) };
+
+    const status = linux.ioctl(fd, EVIOCGMTSLOTS, @intFromPtr(&request));
+
+    if (linux.errno(status) != .SUCCESS) {
+        return Error.QueryFailed;
+    }
+
+    values.* = request.values;
 }
 
 pub fn key_state(fd: posix.fd_t, bits: *[KEY_BYTES]u8) Error!void {
@@ -241,6 +457,21 @@ test "ioctl request numbers match the kernel encoding" {
     try testing.expectEqual(@as(u32, 0x81004506), EVIOCGNAME);
     try testing.expectEqual(@as(u32, 0x80604518), EVIOCGKEY);
     try testing.expectEqual(@as(u32, 0x80084502), EVIOCGID);
+    try testing.expectEqual(@as(u32, 0x80024531), EVIOCGBIT_LED);
+    try testing.expectEqual(@as(u32, 0x80034525), EVIOCGBIT_SW);
+    try testing.expectEqual(@as(u32, 0x8003451B), EVIOCGSW);
+    try testing.expectEqual(@as(u32, 0x80024519), EVIOCGLED);
+}
+
+test "absolute axis ioctl request numbers match the kernel encoding" {
+    try testing.expectEqual(@as(u32, 0x80084523), EVIOCGBIT_ABS);
+    try testing.expectEqual(@as(u32, 0x80184540), abs_request(ABS_X));
+    try testing.expectEqual(@as(u32, 0x80184541), abs_request(ABS_Y));
+    try testing.expectEqual(@as(u32, 0x8018456F), abs_request(ABS_MT_SLOT));
+    try testing.expectEqual(@as(u32, 0x80044509), EVIOCGPROP);
+    try testing.expectEqual(@as(u32, 0x80014524), EVIOCGBIT_MSC);
+    try testing.expectEqual(@as(u32, 0x8044450A), EVIOCGMTSLOTS);
+    try testing.expectEqual(@as(usize, 24), @sizeOf(AbsoluteInfo));
 }
 
 test "an input id compares every field" {

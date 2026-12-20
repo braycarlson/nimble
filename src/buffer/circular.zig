@@ -97,15 +97,15 @@ pub fn CircularBufferType(comptime capacity: u32) type {
         pub fn match(instance: *const Instance, pattern: []const u8) Error!bool {
             assert(instance.is_valid());
 
-            const size: u32 = @intCast(pattern.len);
-
-            if (size == 0) {
+            if (pattern.len == 0) {
                 return Error.EmptyPattern;
             }
 
-            if (size > capacity) {
+            if (pattern.len > capacity) {
                 return Error.PatternTooLarge;
             }
+
+            const size: u32 = @intCast(pattern.len);
 
             assert(size > 0);
             assert(size <= capacity);

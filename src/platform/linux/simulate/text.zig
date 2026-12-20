@@ -8,8 +8,10 @@ const uinput = @import("../uinput.zig");
 
 const assert = std.debug.assert;
 
+const Byte = u8;
 const Device = uinput.Device;
 const Keycode = keycode.Keycode;
+const Text = []const u8;
 
 pub const text_max: u16 = 256;
 const delay_ms_default: u32 = 1;
@@ -25,11 +27,13 @@ comptime {
     assert(text_max > 0);
 }
 
-pub fn send(out: *Device, text: []const u8) Error!u32 {
+pub fn send(out: *Device, text: Text) Error!u32 {
     return send_with_delay(out, text, delay_ms_default);
 }
 
 pub fn send_with_delay(out: *Device, text: []const u8, delay_ms: u32) Error!u32 {
+    assert(delay_ms <= time.sleep_ms_max);
+
     if (text.len > text_max) {
         return Error.TextTooLong;
     }
@@ -74,7 +78,7 @@ const Stroke = struct {
     shift: bool,
 };
 
-fn resolve_after(previous: u8, character: u8) ?Stroke {
+fn resolve_after(previous: Byte, character: Byte) ?Stroke {
     if (character == '\n') {
         if (previous == '\r') return null;
     }
@@ -82,7 +86,7 @@ fn resolve_after(previous: u8, character: u8) ?Stroke {
     return resolve(character);
 }
 
-pub fn resolve(character: u8) ?Stroke {
+pub fn resolve(character: Byte) ?Stroke {
     return switch (character) {
         'a'...'z' => .{ .code = Keycode.from_char(character).?, .shift = false },
         'A'...'Z' => .{ .code = Keycode.from_char(character).?, .shift = true },

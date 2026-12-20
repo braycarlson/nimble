@@ -29,7 +29,9 @@ const Key = key_event.Key;
 const KeyboardState = state.Keyboard;
 const Keycode = keycode.Keycode;
 const KeyRegistryType = key_registry.KeyRegistryType;
+const Keys = []const Keycode;
 const MacroRegistryType = macro_registry.MacroRegistryType;
+const Milliseconds = u32;
 const Modifier = modifier.Set;
 const Mutex = sync.Mutex;
 const OneShotRegistryType = oneshot_registry.OneShotRegistryType;
@@ -37,6 +39,8 @@ const RepeatRegistryType = repeat_registry.RepeatRegistryType;
 const Response = response_module.Response;
 const RuntimeType = runtime_module.RuntimeType;
 const SequenceRegistryType = sequence_registry.SequenceRegistryType;
+const TableCount = u32;
+const Text = []const u8;
 const TimerRegistryType = timer_registry.TimerRegistryType;
 const ToggleRegistryType = toggle_registry.ToggleRegistryType;
 
@@ -240,6 +244,8 @@ pub fn KeyboardType(comptime Platform: type, comptime capacity: KeyboardCapacity
             instance: *Instance,
             comptime pattern: []const u8,
         ) builder.BindBuilderType(Instance) {
+            comptime assert(pattern.len > 0);
+
             comptime require(Instance, "registry", "binding_count_max");
 
             const parsed = comptime pattern_module.parse(pattern);
@@ -266,7 +272,7 @@ pub fn KeyboardType(comptime Platform: type, comptime capacity: KeyboardCapacity
 
         pub fn chord(
             instance: *Instance,
-            keys: []const Keycode,
+            keys: Keys,
         ) builder.ChordBuilderType(Instance) {
             comptime require(Instance, "chord_registry", "chord_count_max");
 
@@ -281,7 +287,7 @@ pub fn KeyboardType(comptime Platform: type, comptime capacity: KeyboardCapacity
             instance.key_context = null;
         }
 
-        pub fn command(instance: *Instance, name: []const u8) builder.CommandBuilderType(Instance) {
+        pub fn command(instance: *Instance, name: Text) builder.CommandBuilderType(Instance) {
             comptime require(Instance, "command_registry", "command_count_max");
 
             return .{ .hook = instance, .name = name };
@@ -343,7 +349,7 @@ pub fn KeyboardType(comptime Platform: type, comptime capacity: KeyboardCapacity
 
         pub fn sequence(
             instance: *Instance,
-            text: []const u8,
+            text: Text,
         ) builder.SequenceBuilderType(Instance) {
             comptime require(Instance, "sequence_registry", "sequence_count_max");
 
@@ -429,7 +435,10 @@ pub fn KeyboardType(comptime Platform: type, comptime capacity: KeyboardCapacity
             return instance.timer_registry.stop(@backingInt(handle));
         }
 
-        pub fn timer(instance: *Instance, interval_ms: u32) builder.TimerBuilderType(Instance) {
+        pub fn timer(
+            instance: *Instance,
+            interval_ms: Milliseconds,
+        ) builder.TimerBuilderType(Instance) {
             comptime require(Instance, "timer_registry", "timer_count_max");
 
             return .{ .hook = instance, .interval_ms = interval_ms };
@@ -628,6 +637,8 @@ pub fn KeyboardType(comptime Platform: type, comptime capacity: KeyboardCapacity
 }
 
 pub fn require(comptime Hook: type, comptime field: []const u8, comptime bound: []const u8) void {
+    comptime assert(@hasField(KeyboardCapacity, bound));
+
     if (@FieldType(Hook, field) == void) {
         @compileError("nimble: this keyboard hook was built without " ++ field ++
             ", so set " ++ bound ++ " in its KeyboardCapacity");
@@ -651,16 +662,20 @@ fn validate(comptime capacity: KeyboardCapacity) void {
     }
 }
 
-fn TableType(comptime count: u32, comptime Constructor: anytype) type {
+fn TableType(comptime count: TableCount, comptime Constructor: anytype) type {
+    comptime assert(@typeInfo(@TypeOf(Constructor)) == .@"fn");
+
     if (count == 0) return void;
     return Constructor(count);
 }
 
 fn PlatformTableType(
     comptime Platform: type,
-    comptime count: u32,
+    comptime count: TableCount,
     comptime Constructor: anytype,
 ) type {
+    comptime assert(@typeInfo(@TypeOf(Constructor)) == .@"fn");
+
     if (count == 0) return void;
     return Constructor(Platform, count);
 }
@@ -686,6 +701,8 @@ const Counter = struct {
 };
 
 fn runtime_create(options: platform.Options) !*FakeRuntime {
+    assert(options.is_valid());
+
     const runtime = try testing.allocator.create(FakeRuntime);
     errdefer testing.allocator.destroy(runtime);
 

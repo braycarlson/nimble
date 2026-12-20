@@ -117,6 +117,8 @@ pub fn enumerate(comptime Platform: type, backend: *Platform, list: *Monitor.Lis
 const testing = std.testing;
 
 fn monitor_at(left: i32, primary: bool) Monitor {
+    assert(left >= 0);
+
     return .{
         .left = left,
         .top = 0,

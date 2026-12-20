@@ -28,6 +28,8 @@ pub const Snapshot = struct {
 
     pub fn is_set(snapshot: *const Snapshot, native: u8) bool {
         assert(snapshot.is_valid());
+        assert(native >= mapping.value_min);
+        assert(native <= mapping.value_max);
 
         var index: u8 = 0;
 

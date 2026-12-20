@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const clipboard = @import("windows/clipboard.zig");
+const Clipboard = @import("windows/clipboard.zig");
 const Deferred = @import("windows/deferred.zig");
 const interface = @import("interface.zig");
 const Keyboard = @import("windows/keyboard.zig");
@@ -37,6 +37,7 @@ const ReleaseCallback = interface.ReleaseCallback;
 const Tick = interface.Tick;
 const TimerId = interface.TimerId;
 
+clipboard: Clipboard,
 deferred: Deferred,
 keyboard: Keyboard,
 loop: Loop,
@@ -47,7 +48,7 @@ timer: Timer,
 
 const Windows = @This();
 
-pub const ClipboardError = clipboard.Error;
+pub const ClipboardError = Clipboard.Error;
 pub const Condition = sync.Condition;
 pub const Error = error{RuntimeOpen};
 pub const Mutex = sync.Mutex;
@@ -65,7 +66,7 @@ pub const capabilities = interface.Capabilities{
     .window_targeted_input = true,
 };
 
-pub const clipboard_text_bytes_max: u32 = clipboard.text_bytes_max;
+pub const clipboard_path_style: interface.ClipboardPathStyle = .windows;
 pub const scroll_clicks_max: u32 = simulate_mouse.scroll_clicks_max;
 pub const text_bytes_max: u32 = simulate_text.text_max;
 
@@ -93,6 +94,7 @@ pub fn init(backend: *Windows, options: Options) Error!void {
 
 pub fn wire(backend: *Windows) void {
     backend.* = .{
+        .clipboard = .{},
         .deferred = .{ .procedure = deferred_fire },
         .keyboard = .{},
         .loop = .{},
@@ -112,6 +114,7 @@ pub fn deinit(backend: *Windows) void {
     assert(!backend.mouse.is_installed());
 
     backend.deferred.cancel();
+    backend.clipboard.close();
     backend.runtime.close();
 
     instance.store(null, .seq_cst);
@@ -121,7 +124,7 @@ pub fn deinit(backend: *Windows) void {
 }
 
 fn keyboard_hook(
-    code: c_int,
+    code: win32.INT,
     wparam: win32.WPARAM,
     lparam: win32.LPARAM,
 ) callconv(.c) win32.LRESULT {
@@ -133,7 +136,7 @@ fn keyboard_hook(
 }
 
 fn mouse_hook(
-    code: c_int,
+    code: win32.INT,
     wparam: win32.WPARAM,
     lparam: win32.LPARAM,
 ) callconv(.c) win32.LRESULT {
@@ -370,22 +373,30 @@ pub fn monitor_enumerate(_: *Windows, list: *MonitorList) void {
     monitor.enumerate(list);
 }
 
-pub fn clipboard_set(_: *Windows, text: []const u8) ClipboardError!void {
-    assert(text.len >= 1);
-    assert(text.len <= clipboard_text_bytes_max);
+pub fn clipboard_offer(
+    backend: *Windows,
+    content: *const interface.ClipboardOffer,
+    observer: ?interface.ClipboardObserver,
+) ClipboardError!void {
+    assert(content.text.len <= interface.clipboard_text_bytes_max);
+    assert(content.files.len <= interface.clipboard_file_count_max);
 
-    return clipboard.set(text);
+    return backend.clipboard.offer(content, observer);
 }
 
 pub fn clipboard_paste(_: *Windows) bool {
-    return clipboard.paste();
+    return Clipboard.paste();
 }
 
-pub fn clipboard_replace(_: *Windows, select_count: u32, text: []const u8) ClipboardError!void {
+pub fn clipboard_replace(
+    backend: *Windows,
+    select_count: u32,
+    text: []const u8,
+) ClipboardError!void {
     assert(select_count >= 1);
     assert(text.len >= 1);
 
-    return clipboard.replace(select_count, text);
+    return backend.clipboard.replace(select_count, text);
 }
 
 pub fn message_send_key(_: *Windows, handle: WindowHandle, code: Keycode, down: bool) bool {
@@ -397,6 +408,8 @@ pub fn message_send_key_press(_: *Windows, handle: WindowHandle, code: Keycode) 
 }
 
 pub fn message_send_char(_: *Windows, handle: WindowHandle, character: u16) bool {
+    assert(character != '\n');
+
     return simulate_message.send_char(handle, character);
 }
 

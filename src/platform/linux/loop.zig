@@ -1,19 +1,25 @@
 const std = @import("std");
 
+const Absolute = @import("device.zig").Absolute;
+const Clipboard = @import("clipboard.zig");
+const Copy = @import("copy.zig");
 const Device = @import("device.zig").Device;
+const Pointer = @import("device.zig").Pointer;
 const evdev = @import("evdev.zig");
 const frame_module = @import("frame.zig");
 const Hotplug = @import("hotplug.zig");
 const key_event = @import("../../event.zig").key;
 const Keyboard = @import("keyboard.zig");
 const mapping = @import("keycode.zig");
+const Monitor = @import("monitor.zig");
 const Mouse = @import("mouse.zig");
 const mouse_event = @import("../../event.zig").mouse;
+const position_module = @import("../../position.zig");
 const Rescue = @import("rescue.zig");
+const response_module = @import("../../response.zig");
 const Runtime = @import("runtime.zig");
 const time = @import("time.zig");
 const Timer = @import("timer.zig");
-const uinput = @import("uinput.zig");
 
 const assert = std.debug.assert;
 const linux = std.os.linux;
@@ -22,8 +28,10 @@ const posix = std.posix;
 
 const Axes = frame_module.Axes;
 const Key = key_event.Key;
+const Keycode = @import("../../keycode.zig").Keycode;
 const MouseEvent = mouse_event.MouseEvent;
 const MouseButton = MouseEvent.Button;
+const Position = position_module.Position;
 const Stamp = MouseEvent.Stamp;
 
 frame: Frame = .{},
@@ -33,8 +41,10 @@ peers: Peers,
 const Loop = @This();
 
 pub const Peers = struct {
+    clipboard: *Clipboard,
     hotplug: *Hotplug,
     keyboard: *Keyboard,
+    monitor: *Monitor,
     mouse: *Mouse,
     rescue: *Rescue,
     runtime: *Runtime,
@@ -48,10 +58,19 @@ const drain_reads_max: u16 = 64;
 const poll_timeout_ms_default: u32 = 10;
 const interrupt_retry_max: u8 = 8;
 
+const PointerFrame = struct {
+    motion: ?MouseEvent.Motion = null,
+    wheel: ?MouseEvent.Wheel = null,
+    position: ?Position = null,
+};
+
+const PointerTag = std.meta.Tag(Pointer);
+
 const Frame = struct {
     events: [frame_event_max]evdev.Event = undefined,
     keep: [frame_event_max]bool = @splat(true),
     count: u16 = 0,
+    source: ?*Device = null,
     virtual: bool = false,
     resyncing: bool = false,
     dropped: bool = false,
@@ -93,6 +112,8 @@ pub fn stop(loop: *Loop) void {
 }
 
 pub fn poll(loop: *Loop, timeout_ms: u32) bool {
+    assert(timeout_ms <= std.math.maxInt(i32));
+
     const session = &loop.peers.runtime.session;
 
     if (loop.stopped) return false;
@@ -190,6 +211,8 @@ fn rescue_shared(loop: *Loop) void {
 }
 
 fn drain(loop: *Loop, fd: posix.fd_t) void {
+    assert(fd >= 0);
+
     if (fd == loop.peers.timer.handle()) {
         _ = loop.peers.timer.drain();
 
@@ -204,7 +227,25 @@ fn drain(loop: *Loop, fd: posix.fd_t) void {
         return;
     }
 
-    const source = loop.peers.runtime.session.inputs.find(fd) orelse {
+    if (fd == loop.peers.clipboard.handle()) {
+        loop.peers.clipboard.drain();
+
+        return;
+    }
+
+    const inputs = &loop.peers.runtime.session.inputs;
+
+    if (inputs.find_copy(fd)) |source| {
+        if (!source.copy.drain_lights(source.fd)) {
+            log.warn("drain: copy of {s} failed, refreshing", .{source.name()});
+
+            loop.peers.runtime.refresh();
+        }
+
+        return;
+    }
+
+    const source = inputs.find(fd) orelse {
         loop.peers.runtime.unwatch(fd);
 
         return;
@@ -217,12 +258,13 @@ fn drain(loop: *Loop, fd: posix.fd_t) void {
     }
 }
 
-fn drain_device(loop: *Loop, source: *const Device) bool {
+fn drain_device(loop: *Loop, source: *Device) bool {
     assert(source.is_open());
     assert(!loop.frame.resyncing);
     assert(!loop.frame.dropped);
 
     loop.frame.virtual = is_synthetic(source);
+    loop.frame.source = source;
 
     var reads: u16 = 0;
     var alive = true;
@@ -258,7 +300,7 @@ fn drain_device(loop: *Loop, source: *const Device) bool {
     if (loop.frame.dropped) {
         log.warn("drain: kernel dropped events on {s}, resyncing", .{source.name()});
 
-        loop.resync_source(source);
+        source.resync();
     }
 
     loop.frame.resyncing = false;
@@ -266,6 +308,8 @@ fn drain_device(loop: *Loop, source: *const Device) bool {
 
     assert(!loop.frame.resyncing);
     assert(!loop.frame.dropped);
+
+    loop.frame.source = null;
 
     return alive;
 }
@@ -330,56 +374,6 @@ fn push_report(loop: *Loop) void {
     assert(loop.frame.is_valid());
 }
 
-fn resync_source(loop: *Loop, source: *const Device) void {
-    assert(source.is_open());
-    assert(source.kind != .other);
-
-    const session = &loop.peers.runtime.session;
-
-    if (session.options.mode == .observe) {
-        return;
-    }
-
-    const pointer = source.kind == .mouse;
-    const target = if (pointer) &session.mouse_out else &session.keyboard_out;
-
-    if (!target.is_open()) {
-        return;
-    }
-
-    var capable: [evdev.KEY_BYTES]u8 = @splat(0);
-    var pressed: [evdev.KEY_BYTES]u8 = @splat(0);
-
-    evdev.key_bits(source.fd, &capable) catch return;
-    evdev.key_state(source.fd, &pressed) catch return;
-
-    var code: u16 = 0;
-    var wrote = false;
-
-    while (code <= evdev.KEY_MAX) : (code += 1) {
-        if (!evdev.bit_is_set(&capable, code)) {
-            continue;
-        }
-
-        if ((button_of(code) != null) != pointer) {
-            continue;
-        }
-
-        const down = evdev.bit_is_set(&pressed, code);
-        const value = if (down) evdev.value_down else evdev.value_up;
-
-        target.emit(evdev.EV_KEY, code, value) catch continue;
-
-        wrote = true;
-    }
-
-    assert(code == evdev.KEY_MAX + 1);
-
-    if (wrote) {
-        sync(target);
-    }
-}
-
 fn flush(loop: *Loop) void {
     assert(loop.frame.is_valid());
 
@@ -392,6 +386,7 @@ fn flush(loop: *Loop) void {
     loop.frame.count = 0;
 
     const stamp = Stamp{ .injected = loop.frame.virtual, .time_ms = time.now_ms() };
+    const pointer = loop.track_pointer(count);
 
     var axes = Axes{};
     var index: u16 = 0;
@@ -400,7 +395,9 @@ fn flush(loop: *Loop) void {
         const raw = &loop.frame.events[index];
 
         if (raw.type == evdev.EV_KEY) {
-            loop.frame.keep[index] = !loop.dispatch_key(raw, stamp);
+            if (loop.frame.source) |source| source.track_held(raw);
+
+            loop.frame.keep[index] = !loop.dispatch_key(raw, pointer.position, stamp);
 
             continue;
         }
@@ -410,11 +407,88 @@ fn flush(loop: *Loop) void {
 
     assert(index == count);
 
-    const block_motion = loop.blocks(axes.motion_event(stamp));
-    const block_wheel = loop.blocks(axes.wheel_event(stamp));
+    const motion = if (pointer.motion) |event|
+        MouseEvent.from_motion(event, stamp)
+    else
+        axes.motion_event(stamp);
+
+    const wheel = if (pointer.wheel) |event|
+        MouseEvent.from_wheel(event, stamp)
+    else
+        axes.wheel_event(stamp);
+
+    const block_motion = loop.blocks(motion);
+    const block_wheel = loop.blocks(wheel);
 
     loop.mark_pointer_axes(count, block_motion, block_wheel);
-    loop.refeed(count);
+    loop.refeed(count, block_motion or block_wheel);
+}
+
+fn track_pointer(loop: *Loop, count: u16) PointerFrame {
+    assert(count <= frame_event_max);
+
+    const source = loop.frame.source orelse return .{};
+    const events = loop.frame.events[0..count];
+
+    switch (source.pointer) {
+        .relative => return .{},
+        .absolute, .touchscreen, .pen => |*absolute| {
+            const tracked = track_absolute(absolute, events);
+            const position = loop.place(absolute);
+
+            if (!tracked) return .{ .position = position };
+            return .{ .motion = .{ .position = position }, .position = position };
+        },
+        .touchpad => |*touchpad| {
+            for (events) |*raw| touchpad.track(raw);
+
+            return switch (touchpad.report()) {
+                .none => .{},
+                .motion => |motion| .{
+                    .motion = .{ .delta_x = motion.delta_x, .delta_y = motion.delta_y },
+                },
+                .wheel => |wheel| .{
+                    .wheel = .{
+                        .steps_vertical = wheel.steps_vertical,
+                        .steps_horizontal = wheel.steps_horizontal,
+                    },
+                },
+            };
+        },
+    }
+}
+
+fn track_absolute(absolute: *Absolute, events: []const evdev.Event) bool {
+    assert(absolute.x.is_valid());
+    assert(events.len <= frame_event_max);
+
+    var tracked = false;
+
+    for (events) |*raw| {
+        if (raw.type != evdev.EV_ABS) continue;
+        if (absolute.track(raw)) tracked = true;
+    }
+
+    return tracked;
+}
+
+fn place(loop: *Loop, absolute: *const Absolute) ?Position {
+    assert(absolute.x.is_valid());
+    assert(absolute.y.is_valid());
+
+    const extent = loop.peers.monitor.extent() orelse return null;
+
+    const position = Position{
+        .x = frame_module.position_of(&absolute.x, extent.left, extent.right),
+        .y = frame_module.position_of(&absolute.y, extent.top, extent.bottom),
+    };
+
+    assert(position.x >= extent.left);
+    assert(position.y >= extent.top);
+
+    loop.peers.monitor.set_cursor_position(position);
+
+    return position;
 }
 
 fn blocks(loop: *Loop, event: ?MouseEvent) bool {
@@ -432,6 +506,12 @@ fn mark_pointer_axes(loop: *Loop, count: u16, block_motion: bool, block_wheel: b
     while (index < count) : (index += 1) {
         const raw = &loop.frame.events[index];
 
+        if (raw.type == evdev.EV_ABS) {
+            loop.frame.keep[index] = !block_motion;
+
+            continue;
+        }
+
         if (raw.type != evdev.EV_REL) {
             continue;
         }
@@ -448,16 +528,25 @@ fn mark_pointer_axes(loop: *Loop, count: u16, block_motion: bool, block_wheel: b
     assert(index == count);
 }
 
-fn dispatch_key(loop: *Loop, raw: *const evdev.Event, stamp: Stamp) bool {
+fn dispatch_key(loop: *Loop, raw: *const evdev.Event, position: ?Position, stamp: Stamp) bool {
     assert(raw.type == evdev.EV_KEY);
     assert(stamp.is_valid());
 
-    if (button_of(raw.code)) |button| {
-        return loop.dispatch_button(button, raw, stamp);
+    const tag: PointerTag = if (loop.frame.source) |source| source.pointer else .relative;
+
+    if (button_of(raw.code, tag)) |button| {
+        return loop.dispatch_button(button, raw, position, stamp);
     }
 
-    const native: u8 = if (raw.code <= 255) @intCast(raw.code) else return false;
-    const code = mapping.from_native(native) orelse return false;
+    if (raw.code >= evdev.BTN_MOUSE and raw.code < evdev.BTN_JOYSTICK) {
+        return loop.feed(.{ .kind = .other, .injected = stamp.injected, .time_ms = stamp.time_ms });
+    }
+
+    if (raw.code >= evdev.BTN_DIGI and raw.code < evdev.BTN_WHEEL) {
+        return false;
+    }
+
+    const code = key_of(raw.code);
     const down = raw.value != evdev.value_up;
 
     if (loop.rescues()) {
@@ -478,12 +567,20 @@ fn dispatch_key(loop: *Loop, raw: *const evdev.Event, stamp: Stamp) bool {
     return response.should_block();
 }
 
-fn dispatch_button(loop: *Loop, button: MouseButton, raw: *const evdev.Event, stamp: Stamp) bool {
+fn dispatch_button(
+    loop: *Loop,
+    button: MouseButton,
+    raw: *const evdev.Event,
+    position: ?Position,
+    stamp: Stamp,
+) bool {
     assert(raw.type == evdev.EV_KEY);
     assert(stamp.is_valid());
 
     const down = raw.value != evdev.value_up;
-    return loop.feed(MouseEvent.from_button(.{ .button = button, .down = down }, stamp));
+    const event = MouseEvent.ButtonEvent{ .button = button, .down = down, .position = position };
+
+    return loop.feed(MouseEvent.from_button(event, stamp));
 }
 
 fn feed(loop: *Loop, event: MouseEvent) bool {
@@ -496,18 +593,31 @@ fn feed(loop: *Loop, event: MouseEvent) bool {
     return response.should_block();
 }
 
-pub fn button_of(code: u16) ?MouseButton {
+pub fn button_of(code: u16, pointer: PointerTag) ?MouseButton {
+    const stylus = pointer == .pen;
+    const direct = stylus or pointer == .touchscreen;
+
     return switch (code) {
         evdev.BTN_LEFT => .left,
         evdev.BTN_RIGHT => .right,
         evdev.BTN_MIDDLE => .middle,
-        evdev.BTN_SIDE => .x1,
-        evdev.BTN_EXTRA => .x2,
+        evdev.BTN_SIDE, evdev.BTN_BACK => .x1,
+        evdev.BTN_EXTRA, evdev.BTN_FORWARD => .x2,
+        evdev.BTN_TOUCH => if (direct) .left else null,
+        evdev.BTN_STYLUS => if (stylus) .right else null,
+        evdev.BTN_STYLUS2 => if (stylus) .middle else null,
         else => null,
     };
 }
 
-fn refeed(loop: *Loop, count: u16) void {
+pub fn key_of(code: u16) Keycode {
+    assert(code <= evdev.KEY_MAX);
+
+    if (code > std.math.maxInt(u8)) return .unidentified;
+    return mapping.from_native(@intCast(code)) orelse .unidentified;
+}
+
+fn refeed(loop: *Loop, count: u16, blocked_pointer: bool) void {
     assert(count <= frame_event_max);
 
     const session = &loop.peers.runtime.session;
@@ -516,73 +626,28 @@ fn refeed(loop: *Loop, count: u16) void {
         return;
     }
 
-    var wrote_keyboard = false;
-    var wrote_mouse = false;
-    var index: u16 = 0;
+    const source = loop.frame.source orelse return;
 
-    while (index < count) : (index += 1) {
-        const raw = &loop.frame.events[index];
-        const pointer = is_pointer_event(raw);
-        const target = if (pointer) &session.mouse_out else &session.keyboard_out;
-
-        if (!target.is_open()) {
-            continue;
-        }
-
-        if (!should_forward(target, raw, loop.frame.keep[index])) {
-            continue;
-        }
-
-        target.emit(raw.type, raw.code, raw.value) catch continue;
-
-        if (pointer) {
-            wrote_mouse = true;
-        } else {
-            wrote_keyboard = true;
-        }
+    if (!source.copy.is_attached()) {
+        return;
     }
 
-    assert(index == count);
+    const events = loop.frame.events[0..count];
+    const keeps = loop.frame.keep[0..count];
 
-    if (wrote_keyboard) {
-        sync(&session.keyboard_out);
+    switch (source.copy.mode) {
+        .event => source.copy.forward(events, keeps),
+        .frame => {
+            const blocked_key = std.mem.findScalar(bool, keeps, false) != null;
+
+            const verdict = Copy.Verdict{
+                .blocked = blocked_pointer or blocked_key,
+                .idle = source.is_idle(),
+            };
+
+            source.copy.relay(source.fd, events, verdict);
+        },
     }
-
-    if (wrote_mouse) {
-        sync(&session.mouse_out);
-    }
-}
-
-fn should_forward(target: *const uinput.Device, raw: *const evdev.Event, keep: bool) bool {
-    if (raw.type != evdev.EV_KEY) {
-        return keep;
-    }
-
-    const held = target.is_down(raw.code);
-
-    if (raw.value == evdev.value_up) {
-        return held;
-    }
-
-    if (raw.value == evdev.value_repeat) {
-        return keep and held;
-    }
-
-    assert(raw.value == evdev.value_down);
-
-    return keep;
-}
-
-fn sync(target: *uinput.Device) void {
-    target.sync() catch return;
-}
-
-fn is_pointer_event(raw: *const evdev.Event) bool {
-    if (raw.type == evdev.EV_REL) {
-        return true;
-    }
-
-    return raw.type == evdev.EV_KEY and button_of(raw.code) != null;
 }
 
 fn is_synthetic(source: *const Device) bool {
@@ -594,8 +659,10 @@ fn is_synthetic(source: *const Device) bool {
 const testing = std.testing;
 
 const Harness = struct {
+    clipboard: Clipboard = .{},
     hotplug: Hotplug = .{},
     keyboard: Keyboard = .{},
+    monitor: Monitor = .{},
     mouse: Mouse = .{},
     rescue: Rescue = .{},
     runtime: Runtime = .{ .peers = undefined },
@@ -605,8 +672,10 @@ const Harness = struct {
     fn wire(harness: *Harness) *Loop {
         harness.loop = .{
             .peers = .{
+                .clipboard = &harness.clipboard,
                 .hotplug = &harness.hotplug,
                 .keyboard = &harness.keyboard,
+                .monitor = &harness.monitor,
                 .mouse = &harness.mouse,
                 .rescue = &harness.rescue,
                 .runtime = &harness.runtime,
@@ -621,6 +690,9 @@ const Harness = struct {
 };
 
 fn relative(code: u16, value: i32) evdev.Event {
+    assert(code <= evdev.REL_MAX);
+    assert(value != 0);
+
     return evdev.Event{
         .time = .{ .sec = 0, .usec = 0 },
         .type = evdev.EV_REL,
@@ -674,13 +746,35 @@ test "the rescue runs only when it is requested and the devices are grabbed" {
 }
 
 test "button codes map onto neutral buttons" {
-    try testing.expectEqual(MouseButton.left, button_of(evdev.BTN_LEFT).?);
-    try testing.expectEqual(MouseButton.right, button_of(evdev.BTN_RIGHT).?);
-    try testing.expectEqual(MouseButton.middle, button_of(evdev.BTN_MIDDLE).?);
-    try testing.expectEqual(MouseButton.x1, button_of(evdev.BTN_SIDE).?);
-    try testing.expectEqual(MouseButton.x2, button_of(evdev.BTN_EXTRA).?);
-    try testing.expect(button_of(30) == null);
-    try testing.expect(button_of(0x999) == null);
+    try testing.expectEqual(MouseButton.left, button_of(evdev.BTN_LEFT, .relative).?);
+    try testing.expectEqual(MouseButton.right, button_of(evdev.BTN_RIGHT, .relative).?);
+    try testing.expectEqual(MouseButton.middle, button_of(evdev.BTN_MIDDLE, .relative).?);
+    try testing.expectEqual(MouseButton.x1, button_of(evdev.BTN_SIDE, .relative).?);
+    try testing.expectEqual(MouseButton.x2, button_of(evdev.BTN_EXTRA, .relative).?);
+    try testing.expect(button_of(30, .relative) == null);
+    try testing.expect(button_of(0x999, .relative) == null);
+}
+
+test "back and forward buttons fold onto the side buttons, a tip onto the left button" {
+    try testing.expectEqual(MouseButton.x1, button_of(evdev.BTN_BACK, .relative).?);
+    try testing.expectEqual(MouseButton.x2, button_of(evdev.BTN_FORWARD, .relative).?);
+    try testing.expectEqual(MouseButton.left, button_of(evdev.BTN_TOUCH, .touchscreen).?);
+    try testing.expectEqual(MouseButton.left, button_of(evdev.BTN_TOUCH, .pen).?);
+    try testing.expectEqual(MouseButton.right, button_of(evdev.BTN_STYLUS, .pen).?);
+    try testing.expectEqual(MouseButton.middle, button_of(evdev.BTN_STYLUS2, .pen).?);
+    try testing.expect(button_of(evdev.BTN_TOUCH, .touchpad) == null);
+    try testing.expect(button_of(evdev.BTN_STYLUS, .touchscreen) == null);
+}
+
+test "every key code outside the named table reaches hooks as unidentified" {
+    try testing.expectEqual(Keycode.a, key_of(30));
+    try testing.expectEqual(Keycode.enter, key_of(28));
+    try testing.expectEqual(Keycode.enter, key_of(96));
+    try testing.expectEqual(Keycode.unidentified, key_of(117));
+    try testing.expectEqual(Keycode.unidentified, key_of(225));
+    try testing.expectEqual(Keycode.unidentified, key_of(evdev.KEY_OK));
+    try testing.expectEqual(Keycode.unidentified, key_of(evdev.BTN_0));
+    try testing.expectEqual(Keycode.unidentified, key_of(evdev.KEY_MAX));
 }
 
 test "a sibling source is relayed hardware input, not synthetic input" {
@@ -691,33 +785,6 @@ test "a sibling source is relayed hardware input, not synthetic input" {
     try testing.expect(!is_synthetic(&hardware));
     try testing.expect(is_synthetic(&foreign));
     try testing.expect(!is_synthetic(&sibling));
-}
-
-test "pointer events route to the virtual mouse, keys to the virtual keyboard" {
-    const motion = evdev.Event{
-        .time = .{ .sec = 0, .usec = 0 },
-        .type = evdev.EV_REL,
-        .code = evdev.REL_X,
-        .value = 3,
-    };
-
-    const button = evdev.Event{
-        .time = .{ .sec = 0, .usec = 0 },
-        .type = evdev.EV_KEY,
-        .code = evdev.BTN_LEFT,
-        .value = evdev.value_down,
-    };
-
-    const letter = evdev.Event{
-        .time = .{ .sec = 0, .usec = 0 },
-        .type = evdev.EV_KEY,
-        .code = 30,
-        .value = evdev.value_down,
-    };
-
-    try testing.expect(is_pointer_event(&motion));
-    try testing.expect(is_pointer_event(&button));
-    try testing.expect(!is_pointer_event(&letter));
 }
 
 fn key_event_raw(code: u16, value: i32) evdev.Event {
@@ -731,43 +798,6 @@ fn key_event_raw(code: u16, value: i32) evdev.Event {
         .code = code,
         .value = value,
     };
-}
-
-test "a key up always follows a forwarded key down, even when blocked" {
-    var target = uinput.Device{};
-
-    const down = key_event_raw(30, evdev.value_down);
-    const up = key_event_raw(30, evdev.value_up);
-
-    try testing.expect(!should_forward(&target, &up, true));
-    try testing.expect(should_forward(&target, &down, true));
-
-    target.pressed[30 / 8] |= @as(u8, 1) << @truncate(30 % 8);
-
-    try testing.expect(should_forward(&target, &up, false));
-    try testing.expect(should_forward(&target, &up, true));
-}
-
-test "a blocked key down suppresses its repeats until the key is released" {
-    var target = uinput.Device{};
-
-    const repeat = key_event_raw(30, evdev.value_repeat);
-
-    try testing.expect(!should_forward(&target, &repeat, true));
-    try testing.expect(!should_forward(&target, &repeat, false));
-
-    target.pressed[30 / 8] |= @as(u8, 1) << @truncate(30 % 8);
-
-    try testing.expect(should_forward(&target, &repeat, true));
-    try testing.expect(!should_forward(&target, &repeat, false));
-}
-
-test "non key events follow the middleware verdict unchanged" {
-    const target = uinput.Device{};
-    const motion = relative(evdev.REL_X, 3);
-
-    try testing.expect(should_forward(&target, &motion, true));
-    try testing.expect(!should_forward(&target, &motion, false));
 }
 
 test "a frame accumulates relative axes until its report arrives" {
@@ -799,6 +829,146 @@ test "a frame accumulates relative axes until its report arrives" {
     try testing.expectEqual(@as(u16, 0), loop.frame.count);
 }
 
+const Recorder = struct {
+    last: ?MouseEvent = null,
+    response: response_module.Response,
+
+    pub fn process(recorder: *Recorder, event: *const MouseEvent) response_module.Response {
+        recorder.last = event.*;
+
+        return recorder.response;
+    }
+};
+
+fn absolute_raw(code: u16, value: i32) evdev.Event {
+    return evdev.Event{
+        .time = .{ .sec = 0, .usec = 0 },
+        .type = evdev.EV_ABS,
+        .code = code,
+        .value = value,
+    };
+}
+
+test "an absolute frame reports a screen position and follows the hook verdict" {
+    var harness = Harness{};
+    var recorder = Recorder{ .response = .consume };
+
+    var source = Device{
+        .kind = .mouse,
+        .pointer = .{
+            .absolute = .{
+                .x = .{ .minimum = 0, .maximum = 32767, .value = 0 },
+                .y = .{ .minimum = 0, .maximum = 32767, .value = 0 },
+            },
+        },
+    };
+
+    const absolute = &source.pointer.absolute;
+
+    const loop = harness.wire();
+
+    harness.monitor.cache.monitors[0] = .{
+        .left = -1280,
+        .top = 0,
+        .right = 1920,
+        .bottom = 1080,
+        .work_left = -1280,
+        .work_top = 0,
+        .work_right = 1920,
+        .work_bottom = 1080,
+        .primary = true,
+    };
+
+    harness.monitor.cache.count = 1;
+    harness.monitor.refreshed_ms = time.now_ms();
+    loop.frame.source = &source;
+
+    try harness.mouse.install(Recorder, &recorder);
+    defer harness.mouse.remove();
+
+    loop.push(&absolute_raw(evdev.ABS_X, 16384));
+    loop.push(&absolute_raw(evdev.ABS_Y, 32767));
+    loop.push(&absolute_raw(evdev.ABS_Y, 32767));
+    loop.flush();
+
+    const event = recorder.last orelse return error.Missing;
+    const position = event.position() orelse return error.Missing;
+
+    try testing.expectEqual(MouseEvent.Kind.move, event.kind);
+    try testing.expectEqual(@as(i32, -1280 + 1600), position.x);
+    try testing.expectEqual(@as(i32, 1079), position.y);
+    try testing.expectEqual(@as(i32, 16384), absolute.x.value);
+    try testing.expect(harness.monitor.get_cursor_position().eql(position));
+    try testing.expect(!loop.frame.keep[0]);
+    try testing.expect(!loop.frame.keep[1]);
+
+    loop.push(&key_event_raw(evdev.BTN_LEFT, evdev.value_down));
+    loop.flush();
+
+    const click = recorder.last orelse return error.Missing;
+
+    try testing.expectEqual(MouseEvent.Kind.left_down, click.kind);
+    try testing.expect(position.eql(click.position() orelse return error.Missing));
+
+    recorder.response = .pass;
+    harness.monitor.invalidate();
+
+    loop.push(&absolute_raw(evdev.ABS_X, 0));
+    loop.flush();
+
+    const unplaced = recorder.last orelse return error.Missing;
+
+    try testing.expect(unplaced.position() == null);
+    try testing.expect(loop.frame.keep[0]);
+}
+
+test "a touchpad frame reports finger travel as motion normalized to 1000 dpi" {
+    var harness = Harness{};
+    var recorder = Recorder{ .response = .pass };
+
+    var source = Device{
+        .kind = .mouse,
+        .pointer = .{ .touchpad = .{ .resolution_x = 40, .resolution_y = 20, .slot_count = 2 } },
+    };
+
+    const loop = harness.wire();
+
+    loop.frame.source = &source;
+
+    try harness.mouse.install(Recorder, &recorder);
+    defer harness.mouse.remove();
+
+    loop.push(&key_event_raw(evdev.BTN_TOUCH, evdev.value_down));
+    loop.push(&key_event_raw(evdev.BTN_TOOL_FINGER, evdev.value_down));
+    loop.push(&absolute_raw(evdev.ABS_X, 2000));
+    loop.push(&absolute_raw(evdev.ABS_Y, 1000));
+    loop.flush();
+
+    const landing = recorder.last orelse return error.Missing;
+
+    try testing.expectEqual(MouseEvent.Kind.move, landing.kind);
+    try testing.expectEqual(@as(i32, 0), landing.payload.motion.delta_x);
+    try testing.expect(landing.position() == null);
+
+    loop.push(&absolute_raw(evdev.ABS_X, 2508));
+    loop.push(&absolute_raw(evdev.ABS_Y, 873));
+    loop.flush();
+
+    const travel = recorder.last orelse return error.Missing;
+
+    try testing.expectEqual(@as(i32, 500), travel.payload.motion.delta_x);
+    try testing.expectEqual(@as(i32, -250), travel.payload.motion.delta_y);
+
+    recorder.last = null;
+
+    loop.push(&key_event_raw(evdev.BTN_TOUCH, evdev.value_up));
+    loop.push(&key_event_raw(evdev.BTN_TOOL_FINGER, evdev.value_up));
+    loop.flush();
+
+    try testing.expect(recorder.last == null);
+    try testing.expect(source.is_idle());
+}
+
 test "a frame never overruns its bound" {
     var harness = Harness{};
 
@@ -816,6 +986,8 @@ test "a frame never overruns its bound" {
 }
 
 fn syn_event(code: u16) evdev.Event {
+    if (code != evdev.SYN_REPORT) assert(code == evdev.SYN_DROPPED);
+
     return evdev.Event{
         .time = .{ .sec = 0, .usec = 0 },
         .type = evdev.EV_SYN,
@@ -891,4 +1063,235 @@ test "a resyncing frame holding events is invalid" {
     probe.count = frame_event_max;
 
     try testing.expect(probe.is_valid());
+}
+
+const Journal = struct {
+    events: [journal_count_max]MouseEvent = undefined,
+    count: u8 = 0,
+    response: response_module.Response = .pass,
+
+    const journal_count_max: u8 = 16;
+
+    pub fn process(journal: *Journal, event: *const MouseEvent) response_module.Response {
+        assert(journal.count < journal_count_max);
+
+        journal.events[journal.count] = event.*;
+        journal.count += 1;
+
+        return journal.response;
+    }
+
+    fn kinds(
+        journal: *const Journal,
+        buffer: *[journal_count_max]MouseEvent.Kind,
+    ) []const MouseEvent.Kind {
+        for (journal.events[0..journal.count], 0..) |event, index| buffer[index] = event.kind;
+
+        return buffer[0..journal.count];
+    }
+};
+
+const KeyJournal = struct {
+    last: ?Key = null,
+    response: response_module.Response = .pass,
+
+    pub fn process(journal: *KeyJournal, key: *const Key) response_module.Response {
+        journal.last = key.*;
+
+        return journal.response;
+    }
+};
+
+fn place_monitor(harness: *Harness) void {
+    harness.monitor.cache.monitors[0] = .{
+        .left = 0,
+        .top = 0,
+        .right = 1000,
+        .bottom = 1000,
+        .work_left = 0,
+        .work_top = 0,
+        .work_right = 1000,
+        .work_bottom = 1000,
+        .primary = true,
+    };
+
+    harness.monitor.cache.count = 1;
+    harness.monitor.refreshed_ms = time.now_ms();
+}
+
+fn screen_axes() Absolute {
+    return .{
+        .x = .{ .minimum = 0, .maximum = 9999, .value = 0 },
+        .y = .{ .minimum = 0, .maximum = 9999, .value = 0 },
+    };
+}
+
+test "a touchscreen touch presses and releases the left button where it lands" {
+    var harness = Harness{};
+    var journal = Journal{};
+    var source = Device{ .kind = .mouse, .pointer = .{ .touchscreen = screen_axes() } };
+
+    const loop = harness.wire();
+
+    place_monitor(&harness);
+    loop.frame.source = &source;
+
+    try harness.mouse.install(Journal, &journal);
+    defer harness.mouse.remove();
+
+    loop.push(&key_event_raw(evdev.BTN_TOUCH, evdev.value_down));
+    loop.push(&absolute_raw(evdev.ABS_X, 2500));
+    loop.push(&absolute_raw(evdev.ABS_Y, 5000));
+    loop.flush();
+
+    var buffer: [Journal.journal_count_max]MouseEvent.Kind = undefined;
+    const landing = [_]MouseEvent.Kind{ .left_down, .move };
+
+    try testing.expectEqualSlices(MouseEvent.Kind, &landing, journal.kinds(&buffer));
+
+    const position = journal.events[0].position() orelse return error.Missing;
+
+    try testing.expect(position.eql(.{ .x = 250, .y = 500 }));
+    try testing.expect(!source.is_idle());
+
+    loop.push(&key_event_raw(evdev.BTN_TOUCH, evdev.value_up));
+    loop.flush();
+
+    try testing.expectEqual(MouseEvent.Kind.left_up, journal.events[2].kind);
+    try testing.expect(source.is_idle());
+}
+
+test "a pen tip, barrel, and second barrel button press left, right, and middle" {
+    var harness = Harness{};
+    var journal = Journal{};
+    var source = Device{ .kind = .mouse, .pointer = .{ .pen = screen_axes() } };
+
+    const loop = harness.wire();
+
+    place_monitor(&harness);
+    loop.frame.source = &source;
+
+    try harness.mouse.install(Journal, &journal);
+    defer harness.mouse.remove();
+
+    loop.push(&key_event_raw(evdev.BTN_TOOL_PEN, evdev.value_down));
+    loop.push(&absolute_raw(evdev.ABS_X, 100));
+    loop.flush();
+    loop.push(&key_event_raw(evdev.BTN_TOUCH, evdev.value_down));
+    loop.flush();
+    loop.push(&key_event_raw(evdev.BTN_STYLUS, evdev.value_down));
+    loop.flush();
+    loop.push(&key_event_raw(evdev.BTN_STYLUS2, evdev.value_down));
+    loop.flush();
+
+    var buffer: [Journal.journal_count_max]MouseEvent.Kind = undefined;
+    const expected = [_]MouseEvent.Kind{ .move, .left_down, .right_down, .middle_down };
+
+    try testing.expectEqualSlices(MouseEvent.Kind, &expected, journal.kinds(&buffer));
+}
+
+test "an unnamed mouse button reaches hooks as other and follows their verdict" {
+    var harness = Harness{};
+    var journal = Journal{ .response = .consume };
+    var source = Device{ .kind = .mouse };
+
+    const loop = harness.wire();
+
+    loop.frame.source = &source;
+
+    try harness.mouse.install(Journal, &journal);
+    defer harness.mouse.remove();
+
+    loop.push(&key_event_raw(evdev.BTN_BACK + 1, evdev.value_down));
+    loop.flush();
+
+    try testing.expectEqual(@as(u8, 1), journal.count);
+    try testing.expectEqual(MouseEvent.Kind.other, journal.events[0].kind);
+    try testing.expect(!loop.frame.keep[0]);
+}
+
+test "a key without a name reaches keyboard hooks as unidentified" {
+    var harness = Harness{};
+    var journal = KeyJournal{ .response = .consume };
+    var source = Device{ .kind = .keyboard };
+
+    const loop = harness.wire();
+
+    loop.frame.source = &source;
+
+    try harness.keyboard.install(KeyJournal, &journal);
+    defer harness.keyboard.remove();
+
+    loop.push(&key_event_raw(225, evdev.value_down));
+    loop.flush();
+
+    const key = journal.last orelse return error.Missing;
+
+    try testing.expectEqual(Keycode.unidentified, key.value);
+    try testing.expect(key.down);
+    try testing.expect(!loop.frame.keep[0]);
+}
+
+test "two touchpad fingers scroll through the wheel hook" {
+    var harness = Harness{};
+    var journal = Journal{};
+
+    var source = Device{
+        .kind = .mouse,
+        .pointer = .{ .touchpad = .{ .resolution_x = 40, .resolution_y = 40, .slot_count = 2 } },
+    };
+
+    const loop = harness.wire();
+
+    loop.frame.source = &source;
+
+    try harness.mouse.install(Journal, &journal);
+    defer harness.mouse.remove();
+
+    loop.push(&key_event_raw(evdev.BTN_TOUCH, evdev.value_down));
+    loop.push(&key_event_raw(evdev.BTN_TOOL_DOUBLETAP, evdev.value_down));
+
+    for ([_]i32{ 0, 1 }) |slot| {
+        loop.push(&absolute_raw(evdev.ABS_MT_SLOT, slot));
+        loop.push(&absolute_raw(evdev.ABS_MT_TRACKING_ID, slot + 1));
+        loop.push(&absolute_raw(evdev.ABS_MT_POSITION_X, 1000 + slot * 1000));
+        loop.push(&absolute_raw(evdev.ABS_MT_POSITION_Y, 1000));
+    }
+
+    loop.flush();
+
+    for ([_]i32{ 0, 1 }) |slot| {
+        loop.push(&absolute_raw(evdev.ABS_MT_SLOT, slot));
+        loop.push(&absolute_raw(evdev.ABS_MT_POSITION_Y, 1000 - 254));
+    }
+
+    loop.flush();
+
+    var buffer: [Journal.journal_count_max]MouseEvent.Kind = undefined;
+    const expected = [_]MouseEvent.Kind{ .move, .wheel };
+
+    try testing.expectEqualSlices(MouseEvent.Kind, &expected, journal.kinds(&buffer));
+    try testing.expectEqual(@as(i32, 2), journal.events[1].payload.wheel.steps_vertical);
+}
+
+test "a blocked wheel holds back the high resolution wheel events of its frame" {
+    var harness = Harness{};
+    var journal = Journal{ .response = .consume };
+    var source = Device{ .kind = .mouse };
+
+    const loop = harness.wire();
+
+    loop.frame.source = &source;
+
+    try harness.mouse.install(Journal, &journal);
+    defer harness.mouse.remove();
+
+    loop.push(&relative(evdev.REL_WHEEL_HI_RES, 60));
+    loop.push(&relative(evdev.REL_X, 1));
+    loop.flush();
+
+    try testing.expect(!loop.frame.keep[0]);
+    try testing.expect(!loop.frame.keep[1]);
+    try testing.expectEqual(MouseEvent.Kind.wheel, journal.events[1].kind);
+    try testing.expectEqual(@as(i32, 0), journal.events[1].payload.wheel.steps_vertical);
 }

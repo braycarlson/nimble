@@ -57,6 +57,8 @@ comptime {
 }
 
 pub fn main(gpa: Allocator, args: fuzz.Arguments) !void {
+    assert(args.events_max >= 1);
+
     _ = try run(gpa, args);
 }
 

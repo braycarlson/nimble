@@ -1,0 +1,2545 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>nimble</title>
+    <meta name="description" content="An input automation toolkit for Windows and Linux, written in Zig.">
+    <meta name="theme-color" content="#ffffff">
+    <link rel="icon" href="assets/nimble-icon-mono-on-light.svg" type="image/svg+xml">
+    <link rel="preload" href="assets/fonts/lexend.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="assets/fonts/geist-mono.woff2" as="font" type="font/woff2" crossorigin>
+    <style>
+        @font-face {
+            font-display: optional;
+            font-family: "Geist Mono";
+            font-weight: 100 900;
+            src: url("assets/fonts/geist-mono.woff2") format("woff2");
+        }
+
+        @font-face {
+            font-display: optional;
+            font-family: "Lexend";
+            font-weight: 300 800;
+            src: url("assets/fonts/lexend.woff2") format("woff2");
+        }
+
+        :root {
+            --button: #1c2a38;
+            --button-hover: #c2410c;
+            --button-ink: #ffffff;
+            --cap: linear-gradient(180deg, #ffffff 0%, #f1f4f8 100%);
+            --cap-border: rgba(28, 42, 56, 0.13);
+            --cap-edge: #c3ccd7;
+            --cap-ink: #2f4255;
+            --cap-lit: linear-gradient(180deg, #fff6ef 0%, #ffe7d5 100%);
+            --cap-shadow: rgba(28, 42, 56, 0.1);
+            --cap-shine: #ffffff;
+            --code-key: #3d5a80;
+            --code-string: #c2410c;
+            --deck: linear-gradient(180deg, #f8fafc 0%, #ecf0f5 100%);
+            --deck-shadow: rgba(28, 42, 56, 0.38);
+            --deck-shine: #ffffff;
+            --dim: #66758a;
+            --display: clamp(50px, 7.2vw, 112px);
+            --ember: #f26a1b;
+            --ember-ink: #c2410c;
+            --ember-rgb: 242, 106, 27;
+            --glow: 0.12;
+            --ground: #ffffff;
+            --ground-end: #eef2f6;
+            --halo: rgba(255, 170, 110, 0.14);
+            --hover: rgba(28, 42, 56, 0.04);
+            --ink: #1c2a38;
+            --line: rgba(28, 42, 56, 0.1);
+            --line-icon: rgba(28, 42, 56, 0.45);
+            --line-strong: rgba(28, 42, 56, 0.18);
+            --lit: linear-gradient(96deg, #f59e0b 0%, #f26a1b 50%, #dc3a1c 100%);
+            --panel: #f4f6f9;
+            --soft: #4b5a6b;
+            --statement: clamp(38px, 5.4vw, 84px);
+            color-scheme: light;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        html {
+            background: var(--ground);
+            scroll-behavior: smooth;
+            -webkit-text-size-adjust: 100%;
+        }
+
+        body {
+            background:
+                radial-gradient(1100px 620px at 50% -140px, var(--halo), transparent 72%),
+                linear-gradient(var(--ground) 30%, var(--ground-end));
+            color: var(--ink);
+            font: 400 17px/1.65 "Lexend", system-ui, sans-serif;
+            -webkit-font-smoothing: antialiased;
+            margin: 0;
+        }
+
+        a {
+            color: inherit;
+        }
+
+        a:focus-visible,
+        button:focus-visible,
+        [tabindex]:focus-visible {
+            border-radius: 8px;
+            outline: 2px solid var(--ember);
+            outline-offset: 3px;
+        }
+
+        code,
+        pre,
+        samp {
+            font-family: "Geist Mono", ui-monospace, monospace;
+        }
+
+        .page {
+            overflow-x: clip;
+        }
+
+        .wrap {
+            margin-inline: auto;
+            width: min(1200px, calc(100% - 48px));
+        }
+
+        .lit {
+            -webkit-background-clip: text;
+            background-clip: text;
+            background-image: var(--lit);
+            color: transparent;
+        }
+
+        .mark,
+        .wordmark {
+            background: currentColor;
+            display: block;
+        }
+
+        .mark {
+            aspect-ratio: 472 / 520;
+            -webkit-mask: url("assets/nimble-mark-mono.svg") center / contain no-repeat;
+            mask: url("assets/nimble-mark-mono.svg") center / contain no-repeat;
+            width: var(--mark-size, 24px);
+        }
+
+        .wordmark {
+            aspect-ratio: 599 / 161;
+            -webkit-mask: url("assets/nimble-wordmark-mono-outline.svg") center / contain no-repeat;
+            mask: url("assets/nimble-wordmark-mono-outline.svg") center / contain no-repeat;
+        }
+
+        .top {
+            align-items: center;
+            display: flex;
+            gap: 16px;
+            padding-block: 22px;
+        }
+
+        .brand {
+            align-items: center;
+            color: var(--ink);
+            display: flex;
+            font-size: 30px;
+            gap: 0.3em;
+        }
+
+        .brand .mark {
+            height: 1em;
+            width: auto;
+        }
+
+        .brand .wordmark {
+            height: 0.4363em;
+            translate: 0 -0.0174em;
+        }
+
+        .version {
+            border: 1px solid var(--line-strong);
+            border-radius: 999px;
+            color: var(--soft);
+            font: 500 12px/1 "Geist Mono", monospace;
+            padding: 6px 10px 5px;
+        }
+
+        .top nav,
+        .foot nav {
+            display: flex;
+            gap: 28px;
+            margin-left: auto;
+        }
+
+        .top nav a,
+        .foot nav a {
+            color: var(--soft);
+            font-size: 15px;
+            font-weight: 500;
+            text-decoration: none;
+            transition: color 160ms ease;
+        }
+
+        .top nav a:hover,
+        .foot nav a:hover {
+            color: var(--ink);
+        }
+
+        .hero {
+            --mark-size: clamp(64px, 7vw, 104px);
+            display: grid;
+            justify-items: center;
+            padding-top: clamp(8px, 2.6svh, 32px);
+            text-align: center;
+        }
+
+        h1 {
+            font-size: var(--display);
+            font-weight: 700;
+            letter-spacing: -0.052em;
+            line-height: 0.98;
+            margin: clamp(16px, 2.6svh, 28px) 0 0.12em;
+            text-wrap: balance;
+        }
+
+        .lede {
+            color: var(--soft);
+            font-size: clamp(17px, 1.3vw, 19px);
+            line-height: 1.6;
+            margin: 20px 0 0;
+            max-width: 35em;
+            text-wrap: balance;
+        }
+
+        .command {
+            align-items: center;
+            background: var(--panel);
+            border: 1px solid var(--line-strong);
+            border-radius: 14px;
+            display: inline-flex;
+            gap: 14px;
+            margin-top: 26px;
+            max-width: 100%;
+            padding: 7px 7px 7px 20px;
+            text-align: left;
+        }
+
+        .command code {
+            font-size: 14px;
+            overflow-x: auto;
+            padding-block: 4px;
+            white-space: nowrap;
+        }
+
+        .copy {
+            background: var(--button);
+            border: 0;
+            border-radius: 9px;
+            color: var(--button-ink);
+            cursor: pointer;
+            flex: none;
+            font: 600 14px/1 "Lexend", sans-serif;
+            min-width: 5.6em;
+            padding: 11px 14px;
+            transition: background 160ms ease;
+        }
+
+        .copy:hover {
+            background: var(--button-hover);
+        }
+
+        .deck {
+            background: var(--deck);
+            border: 1px solid var(--line);
+            border-radius: 24px;
+            box-shadow: inset 0 1px 0 var(--deck-shine), 0 50px 90px -40px var(--deck-shadow);
+            container-type: inline-size;
+            margin: clamp(32px, 5.4svh, 56px) 0 0;
+            max-width: 1000px;
+            position: relative;
+            text-align: left;
+            width: 100%;
+        }
+
+        .deck::before {
+            background: radial-gradient(closest-side, rgba(var(--ember-rgb), var(--glow)), transparent);
+            content: "";
+            height: 70%;
+            left: 6%;
+            pointer-events: none;
+            position: absolute;
+            right: 6%;
+            top: 40%;
+            z-index: -1;
+        }
+
+        .screen {
+            align-items: center;
+            border-bottom: 1px solid var(--line);
+            display: grid;
+            height: 72px;
+            padding: 12px 24px;
+        }
+
+        .screen-content {
+            align-items: center;
+            display: flex;
+            gap: 18px;
+            min-width: 0;
+            transform-origin: left top;
+        }
+
+        .combo {
+            display: flex;
+            flex: none;
+            gap: 5px;
+        }
+
+        .typed {
+            flex: 1;
+            font: 500 clamp(15px, 2.1cqi, 21px)/1.4 "Lexend", sans-serif;
+            letter-spacing: -0.01em;
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
+        .typed.code {
+            font: 500 clamp(12.5px, 1.6cqi, 15.5px)/1.5 "Geist Mono", monospace;
+            letter-spacing: 0;
+        }
+
+        .caret {
+            animation: blink 1060ms steps(2, start) infinite;
+            background: var(--ember);
+            display: inline-block;
+            height: 1.1em;
+            margin-left: 2px;
+            vertical-align: -0.18em;
+            width: 2px;
+        }
+
+        @keyframes blink {
+            to {
+                visibility: hidden;
+            }
+        }
+
+        .board {
+            display: grid;
+            grid-template-columns: repeat(60, minmax(0, 1fr));
+            grid-template-rows: repeat(5, 5.5cqi);
+            padding: 2.2cqi 1.8cqi 1.8cqi;
+        }
+
+        .key {
+            --mark-size: max(7px, 1.35cqi);
+            align-items: center;
+            background: var(--cap);
+            border: 1px solid var(--cap-border);
+            border-radius: 0.85cqi;
+            box-shadow: inset 0 1px 0 var(--cap-shine), 0 0.3cqi 0 var(--cap-edge), 0 0.6cqi 1.4cqi var(--cap-shadow);
+            color: var(--cap-ink);
+            cursor: pointer;
+            display: flex;
+            font: 500 max(8px, 1.45cqi)/1 "Lexend", sans-serif;
+            grid-column: span var(--span);
+            justify-content: center;
+            margin: 0.3cqi 0.3cqi 0.65cqi;
+            min-width: 0;
+            overflow: hidden;
+            transition: background 240ms ease, box-shadow 320ms ease, color 240ms ease, transform 80ms ease;
+            user-select: none;
+        }
+
+        .key.wide {
+            align-items: flex-end;
+            font-size: max(6px, 1.1cqi);
+            justify-content: flex-start;
+            padding: 0 0 0.75cqi 1.05cqi;
+        }
+
+        .key.trace {
+            color: var(--ember-ink);
+        }
+
+        .key.on,
+        .key.latched {
+            background: var(--cap-lit);
+            box-shadow: inset 0 1px 0 var(--cap-shine), 0 0.1cqi 0 var(--cap-edge), 0 0 0 1px rgba(var(--ember-rgb), 0.85), 0 0 2.6cqi rgba(var(--ember-rgb), 0.5);
+            color: var(--ink);
+            transform: translateY(0.2cqi);
+            transition-duration: 40ms;
+        }
+
+        .deck-foot {
+            border-top: 1px solid var(--line);
+            color: var(--soft);
+            margin: 0;
+            overflow-x: auto;
+            padding: 15px 24px 16px;
+        }
+
+        .deck-foot code {
+            font-size: 13px;
+            white-space: nowrap;
+        }
+
+        .hint {
+            align-items: center;
+            color: var(--dim);
+            display: flex;
+            flex-wrap: wrap;
+            font-size: 14.5px;
+            gap: 6px 8px;
+            justify-content: center;
+            margin: 20px 0 0;
+        }
+
+        .replay {
+            background: transparent;
+            border: 0;
+            cursor: pointer;
+            display: inline-flex;
+            gap: 4px;
+            padding: 2px;
+        }
+
+        section {
+            padding-top: clamp(110px, 17svh, 180px);
+        }
+
+        .statement {
+            font-size: var(--statement);
+            font-weight: 700;
+            letter-spacing: -0.047em;
+            line-height: 1;
+            margin: 0;
+            max-width: 14em;
+            text-wrap: balance;
+        }
+
+        .say {
+            color: var(--soft);
+            font-size: 19px;
+            line-height: 1.6;
+            margin: 22px 0 0;
+            max-width: 37em;
+            text-wrap: pretty;
+        }
+
+        .k,
+        .b {
+            color: var(--code-key);
+        }
+
+        .s {
+            color: var(--code-string);
+        }
+
+        kbd {
+            align-items: center;
+            background: var(--cap);
+            border: 1px solid var(--cap-border);
+            border-radius: 7px;
+            box-shadow: inset 0 1px 0 var(--cap-shine), 0 2px 0 var(--cap-edge);
+            color: var(--cap-ink);
+            display: inline-flex;
+            font: 500 12px/1 "Lexend", sans-serif;
+            height: 28px;
+            justify-content: center;
+            margin-bottom: 2px;
+            min-width: 28px;
+            padding: 0 7px;
+            transition: background 180ms ease, box-shadow 240ms ease, color 180ms ease, transform 60ms ease;
+            white-space: nowrap;
+        }
+
+        kbd.on {
+            background: var(--cap-lit);
+            box-shadow: inset 0 1px 0 var(--cap-shine), 0 0 0 var(--cap-edge), 0 0 0 1px rgba(var(--ember-rgb), 0.85), 0 0 16px rgba(var(--ember-rgb), 0.5);
+            color: var(--ink);
+            transform: translateY(2px);
+        }
+
+        .tile {
+            background: var(--panel);
+            border: 1px solid var(--line);
+            border-radius: 18px;
+            margin: 0;
+            min-width: 0;
+            overflow: hidden;
+        }
+
+        .tile-head {
+            align-items: center;
+            border-bottom: 1px solid var(--line);
+            color: var(--soft);
+            display: flex;
+            font: 500 12.5px/1 "Geist Mono", monospace;
+            justify-content: space-between;
+            min-height: 48px;
+            padding: 6px 8px 6px 20px;
+        }
+
+        .tile-head .copy {
+            background: transparent;
+            border: 1px solid var(--line-strong);
+            color: var(--ink);
+            font-size: 13px;
+            padding: 9px 12px;
+        }
+
+        .tile-head .copy:hover {
+            background: var(--hover);
+        }
+
+        .tile pre {
+            font-size: 13.5px;
+            line-height: 1.75;
+            margin: 0;
+            overflow-x: auto;
+            padding: 18px 20px 22px;
+            tab-size: 4;
+        }
+
+        .kinds {
+            display: grid;
+            margin: 44px 0 0;
+        }
+
+        .kind {
+            align-items: center;
+            border-top: 1px solid var(--line);
+            cursor: pointer;
+            display: grid;
+            gap: 28px;
+            grid-template-columns: 8rem 15rem minmax(0, 19rem) minmax(0, 1fr);
+            padding: 20px 0;
+            position: relative;
+        }
+
+        .kind:last-child {
+            border-bottom: 1px solid var(--line);
+        }
+
+        .kind::before {
+            background: var(--ember);
+            border-radius: 2px;
+            content: "";
+            height: 0;
+            left: -18px;
+            position: absolute;
+            top: 50%;
+            transition: height 260ms ease, top 260ms ease;
+            width: 3px;
+        }
+
+        .kind.active::before {
+            height: 56%;
+            top: 22%;
+        }
+
+        .kind-name {
+            font-size: 19px;
+            font-weight: 600;
+            letter-spacing: -0.01em;
+            transition: color 200ms ease;
+        }
+
+        .kind.active .kind-name {
+            color: var(--ember-ink);
+        }
+
+        .kind-keys {
+            align-items: center;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            min-height: 34px;
+        }
+
+        .kind-code {
+            font-size: 13.5px;
+            overflow-wrap: anywhere;
+        }
+
+        .kind-say {
+            color: var(--soft);
+        }
+
+        .kind-typed {
+            border-bottom: 1px solid var(--line-strong);
+            color: var(--ink);
+            font: 400 13px/25px "Geist Mono", monospace;
+            height: 26px;
+            min-width: 9.5em;
+            padding: 0 2px;
+            white-space: pre;
+        }
+
+        .tick {
+            border: 1.5px solid var(--line-icon);
+            border-radius: 50%;
+            height: 28px;
+            position: relative;
+            transition: border-color 200ms ease, box-shadow 280ms ease;
+            width: 28px;
+        }
+
+        .tick::after {
+            background: var(--ink);
+            border-radius: 1px;
+            content: "";
+            height: 10px;
+            left: 12.5px;
+            position: absolute;
+            top: 4px;
+            width: 1.5px;
+        }
+
+        .tick.on {
+            border-color: var(--ember);
+            box-shadow: 0 0 18px rgba(var(--ember-rgb), 0.45);
+        }
+
+        .mouse {
+            border: 1.5px solid var(--line-icon);
+            border-radius: 12px 12px 14px 14px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            height: 34px;
+            overflow: hidden;
+            width: 24px;
+        }
+
+        .mouse span {
+            border-bottom: 1.5px solid var(--line-icon);
+            height: 13px;
+            transition: background 200ms ease, box-shadow 280ms ease;
+        }
+
+        .mouse span + span {
+            border-left: 1.5px solid var(--line-icon);
+        }
+
+        .mouse span.on {
+            background: var(--ember);
+            box-shadow: 0 0 14px rgba(var(--ember-rgb), 0.6);
+        }
+
+        .kinds-note {
+            color: var(--soft);
+            margin: 22px 0 0;
+            max-width: 40em;
+        }
+
+        .step h3 {
+            font-size: 19px;
+            font-weight: 600;
+            letter-spacing: -0.01em;
+            line-height: 1.3;
+            margin: 0;
+        }
+
+        .desktops-bar {
+            align-items: center;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px 16px;
+            margin: 44px 0 20px;
+        }
+
+        .desktops-bar code {
+            color: var(--soft);
+            font-size: 13.5px;
+            overflow-wrap: anywhere;
+        }
+
+        .os-grid {
+            display: grid;
+            gap: 20px;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+
+        .os {
+            margin: 0;
+            min-width: 0;
+        }
+
+        .os-screen {
+            aspect-ratio: 16 / 10;
+            background: var(--deck);
+            border: 1px solid var(--line-strong);
+            border-radius: 14px;
+            container-type: inline-size;
+            overflow: hidden;
+            position: relative;
+            transition: border-color 240ms ease, box-shadow 320ms ease;
+        }
+
+        .os.on .os-screen {
+            border-color: rgba(var(--ember-rgb), 0.7);
+            box-shadow: 0 0 0 1px rgba(var(--ember-rgb), 0.35), 0 18px 40px -22px rgba(var(--ember-rgb), 0.6);
+        }
+
+        .os-bar {
+            left: 0;
+            position: absolute;
+            right: 0;
+        }
+
+        .os-window,
+        .os-side {
+            background: var(--ground);
+            border: 1px solid var(--line-strong);
+            border-radius: 3cqi;
+            bottom: 24%;
+            left: 14%;
+            overflow: hidden;
+            position: absolute;
+            right: 14%;
+            top: 18%;
+        }
+
+        .os-window::before {
+            background: var(--panel);
+            border-bottom: 1px solid var(--line);
+            content: "";
+            display: block;
+            height: 16%;
+        }
+
+        .os-text {
+            color: var(--ink);
+            display: block;
+            font: 500 5.4cqi/1.4 "Lexend", sans-serif;
+            height: 1.4em;
+            overflow: hidden;
+            padding: 0 6%;
+            margin-top: 6%;
+            white-space: nowrap;
+        }
+
+        .os[data-os="windows"] .os-bar {
+            background: rgba(28, 42, 56, 0.12);
+            bottom: 0;
+            height: 12%;
+        }
+
+        .os[data-os="gnome"] .os-bar,
+        .os[data-os="sway"] .os-bar {
+            background: var(--ink);
+            height: 8%;
+            top: 0;
+        }
+
+        .os[data-os="kde"] .os-bar {
+            background: rgba(28, 42, 56, 0.82);
+            bottom: 0;
+            height: 11%;
+        }
+
+        .os[data-os="xfce"] .os-bar {
+            background: rgba(28, 42, 56, 0.14);
+            height: 9%;
+            top: 0;
+        }
+
+        .os[data-os="windows"] .os-window,
+        .os[data-os="kde"] .os-window {
+            bottom: 22%;
+            top: 12%;
+        }
+
+        .os[data-os="hyprland"] .os-window {
+            bottom: 5%;
+            left: 3%;
+            right: 39%;
+            top: 5%;
+        }
+
+        .os[data-os="hyprland"] .os-side {
+            bottom: 5%;
+            left: 63%;
+            right: 3%;
+            top: 5%;
+        }
+
+        .os[data-os="sway"] .os-window {
+            border-radius: 0;
+            bottom: 0;
+            left: 0;
+            right: 40%;
+            top: 8%;
+        }
+
+        .os[data-os="sway"] .os-side {
+            border-radius: 0;
+            bottom: 0;
+            left: 60%;
+            right: 0;
+            top: 8%;
+        }
+
+        .os figcaption {
+            align-items: baseline;
+            display: flex;
+            gap: 10px;
+            justify-content: space-between;
+            margin-top: 10px;
+        }
+
+        .os-name {
+            font-size: 16px;
+            font-weight: 600;
+        }
+
+        .os-session {
+            color: var(--dim);
+            font: 500 12.5px/1 "Geist Mono", monospace;
+        }
+
+        .split {
+            display: grid;
+            gap: 20px;
+            grid-template-columns: minmax(0, 1fr) auto;
+            margin-top: 44px;
+        }
+
+        .desktop {
+            align-content: center;
+            background: var(--deck);
+            border: 1px solid var(--line);
+            border-radius: 24px;
+            box-shadow: inset 0 1px 0 var(--deck-shine);
+            display: grid;
+            justify-items: center;
+            margin: 0;
+            min-width: 0;
+            padding: clamp(16px, 2.4vw, 28px);
+            position: relative;
+        }
+
+        .app {
+            background: var(--ground);
+            border: 1px solid var(--line-strong);
+            border-radius: 14px;
+            box-shadow: 0 24px 48px -30px var(--deck-shadow);
+            max-width: 560px;
+            overflow: hidden;
+            width: 100%;
+        }
+
+        .app-bar {
+            align-items: center;
+            border-bottom: 1px solid var(--line);
+            display: flex;
+            gap: 6px;
+            height: 34px;
+            padding: 0 12px;
+            position: relative;
+        }
+
+        .app-dot {
+            background: var(--line-strong);
+            border-radius: 50%;
+            height: 8px;
+            width: 8px;
+        }
+
+        .app-title {
+            color: var(--soft);
+            font-size: 12.5px;
+            font-weight: 500;
+            left: 50%;
+            position: absolute;
+            translate: -50% 0;
+        }
+
+        .app-search {
+            align-items: center;
+            border: 1px solid var(--line-strong);
+            border-radius: 10px;
+            color: var(--dim);
+            column-gap: 8px;
+            display: grid;
+            grid-template-columns: 14px minmax(0, 1fr);
+            height: 38px;
+            margin: 14px 16px;
+            padding: 0 12px;
+            transition: border-color 160ms ease, box-shadow 200ms ease;
+        }
+
+        .app-search.focus {
+            border-color: var(--ember);
+            box-shadow: 0 0 0 3px rgba(var(--ember-rgb), 0.16);
+        }
+
+        .app-search svg {
+            height: 14px;
+            width: 14px;
+        }
+
+        .app-query {
+            color: var(--ink);
+            font-size: 14px;
+            grid-area: 1 / 2;
+            overflow: hidden;
+            white-space: pre;
+        }
+
+        .app-placeholder {
+            font-size: 14px;
+            grid-area: 1 / 2;
+        }
+
+        .app-list {
+            border-top: 1px solid var(--line);
+            height: 200px;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .app-rows {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+            transition: translate 130ms ease-out;
+        }
+
+        .app-row {
+            align-items: center;
+            display: flex;
+            gap: 12px;
+            height: 40px;
+            opacity: 0;
+            padding: 0 16px;
+            transition: background 200ms ease, opacity 240ms ease;
+        }
+
+        .app-row + .app-row {
+            border-top: 1px solid var(--line);
+        }
+
+        .app-list.found .app-row {
+            opacity: 1;
+        }
+
+        .app-row.selected {
+            background: rgba(var(--ember-rgb), 0.1);
+            box-shadow: inset 3px 0 0 var(--ember);
+        }
+
+        .app-thumb {
+            background: var(--cap-lit);
+            border: 1px solid var(--cap-border);
+            border-radius: 6px;
+            flex: none;
+            height: 22px;
+            width: 22px;
+        }
+
+        .app-name {
+            color: var(--ink);
+            flex: 1;
+            font-size: 13.5px;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .app-size {
+            color: var(--dim);
+            flex: none;
+            font: 400 12px/1 "Geist Mono", monospace;
+        }
+
+        .app-empty {
+            align-items: center;
+            color: var(--dim);
+            display: flex;
+            font-size: 13.5px;
+            inset: 0;
+            justify-content: center;
+            margin: 0;
+            position: absolute;
+            transition: opacity 200ms ease;
+        }
+
+        .app-list.found .app-empty {
+            opacity: 0;
+        }
+
+        .app-status {
+            align-items: center;
+            border-top: 1px solid var(--line);
+            color: var(--dim);
+            display: flex;
+            font: 400 12px/1 "Geist Mono", monospace;
+            height: 30px;
+            padding: 0 16px;
+        }
+
+        .desktop-call {
+            color: var(--soft);
+            display: none;
+            font: 500 12.5px/1.4 "Geist Mono", monospace;
+            height: 1.4em;
+            margin: 14px 0 0;
+            max-width: 560px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            width: 100%;
+        }
+
+        .cursor {
+            filter: drop-shadow(0 2px 3px rgba(28, 42, 56, 0.28));
+            height: 24px;
+            left: 0;
+            pointer-events: none;
+            position: absolute;
+            top: 0;
+            width: 17px;
+            z-index: 2;
+        }
+
+        .cursor path {
+            fill: var(--ink);
+            stroke: var(--ground);
+            stroke-linejoin: round;
+            stroke-width: 1.4;
+        }
+
+        .ripple {
+            border: 2px solid var(--ember);
+            border-radius: 50%;
+            height: 30px;
+            left: 0;
+            opacity: 0;
+            pointer-events: none;
+            position: absolute;
+            top: 0;
+            width: 30px;
+            z-index: 1;
+        }
+
+        .code .ln {
+            border-radius: 6px;
+            display: block;
+            margin-inline: -8px;
+            min-height: 1.75em;
+            padding-inline: 8px;
+            transition: background 240ms ease, box-shadow 240ms ease;
+        }
+
+        .code .ln.on {
+            background: rgba(var(--ember-rgb), 0.1);
+            box-shadow: inset 2px 0 0 var(--ember);
+        }
+
+        .steps {
+            counter-reset: step;
+            list-style: none;
+            margin: 44px 0 0;
+            max-width: 860px;
+            padding: 0;
+        }
+
+        .step {
+            counter-increment: step;
+            display: grid;
+            gap: 0 20px;
+            grid-template-columns: 40px minmax(0, 1fr);
+            padding-bottom: 40px;
+            position: relative;
+        }
+
+        .step::before {
+            align-items: center;
+            background: var(--cap);
+            border: 1px solid var(--cap-border);
+            border-radius: 10px;
+            box-shadow: inset 0 1px 0 var(--cap-shine), 0 3px 0 var(--cap-edge);
+            color: var(--cap-ink);
+            content: counter(step);
+            display: flex;
+            font: 600 15px/1 "Lexend", sans-serif;
+            grid-row: 1 / span 3;
+            height: 40px;
+            justify-content: center;
+            width: 40px;
+        }
+
+        .step:not(:last-child)::after {
+            background: var(--line-strong);
+            bottom: 8px;
+            content: "";
+            left: 20px;
+            position: absolute;
+            top: 52px;
+            width: 1px;
+        }
+
+        .step h3 {
+            line-height: 40px;
+        }
+
+        .step p {
+            color: var(--soft);
+            margin: 2px 0 0;
+            max-width: 40em;
+            text-wrap: pretty;
+        }
+
+        .step .tile {
+            grid-column: 2;
+            margin-top: 14px;
+        }
+
+        .foot {
+            align-items: center;
+            border-top: 1px solid var(--line);
+            display: flex;
+            gap: 28px;
+            margin-top: 120px;
+            padding-block: 32px 48px;
+        }
+
+        .foot .brand {
+            color: var(--soft);
+            font-size: 26px;
+        }
+
+        @media (max-width: 1023px) {
+            .split {
+                grid-template-columns: minmax(0, 1fr);
+            }
+
+            .desktop-call {
+                display: block;
+            }
+
+            .kind {
+                gap: 10px 20px;
+                grid-template-columns: 8rem minmax(0, 1fr);
+            }
+
+            .kind-code,
+            .kind-say {
+                grid-column: 2;
+            }
+        }
+
+        @media (max-width: 699px) {
+            body {
+                font-size: 16px;
+            }
+
+            .wrap {
+                width: calc(100% - 32px);
+            }
+
+            .top nav {
+                gap: 18px;
+            }
+
+            .top nav a[href="#start"],
+            .version {
+                display: none;
+            }
+
+            .lede,
+            .say {
+                font-size: 17px;
+            }
+
+            .command {
+                display: flex;
+                padding-left: 16px;
+            }
+
+            .command code {
+                font-size: 13px;
+                overflow-wrap: anywhere;
+                white-space: normal;
+            }
+
+            .screen {
+                align-items: start;
+                height: 111px;
+                padding: 14px 16px;
+            }
+
+            .screen-content {
+                align-items: flex-start;
+                flex-direction: column;
+                gap: 10px;
+            }
+
+            .deck-foot {
+                padding-inline: 16px;
+            }
+
+            .kind {
+                grid-template-columns: minmax(0, 1fr);
+            }
+
+            .kind::before {
+                left: -12px;
+            }
+
+            .kind-code,
+            .kind-say {
+                grid-column: 1;
+            }
+
+            .os-grid {
+                gap: 14px;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+
+            .step {
+                gap: 0 14px;
+                grid-template-columns: 32px minmax(0, 1fr);
+            }
+
+            .step::before {
+                font-size: 13px;
+                height: 32px;
+                width: 32px;
+            }
+
+            .step:not(:last-child)::after {
+                display: none;
+            }
+
+            .step h3 {
+                line-height: 32px;
+            }
+
+            .step .tile {
+                grid-column: 1 / span 2;
+            }
+
+            .foot {
+                align-items: flex-start;
+                flex-direction: column;
+                gap: 20px;
+            }
+
+            .foot nav {
+                margin-left: 0;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            html {
+                scroll-behavior: auto;
+            }
+
+            *,
+            *::before,
+            *::after {
+                animation: none !important;
+                transition: none !important;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="page">
+        <div class="wrap">
+            <header class="top">
+                <a class="brand" href="./" aria-label="nimble">
+                    <span class="mark"></span>
+                    <span class="wordmark"></span>
+                </a>
+                <span class="version" data-version>v0.1.0</span>
+                <nav aria-label="Project">
+                    <a href="#start">Get started</a>
+                    <a href="https://github.com/braycarlson/nimble">GitHub</a>
+                    <a href="https://github.com/braycarlson/nimble/releases">Releases</a>
+                </nav>
+            </header>
+
+            <main>
+                <section class="hero" id="hero" aria-labelledby="hero-title">
+                    <span class="mark" aria-hidden="true"></span>
+                    <h1 id="hero-title"><span class="lit">Jump</span> over the lazy dog.</h1>
+                    <p class="lede">An input automation toolkit for Windows and Linux, written in Zig. Each key reaches nimble before it reaches a window, so nimble can pass it on, consume it, remap it, or answer it with a macro.</p>
+                    <div class="command">
+                        <code id="fetch-hero">zig fetch --save git+https://github.com/braycarlson/nimble#<span data-version>v0.1.0</span></code>
+                        <button class="copy" type="button" data-copy="fetch-hero">Copy</button>
+                    </div>
+                    <figure class="deck" id="deck">
+                        <div class="screen" aria-hidden="true">
+                            <div class="screen-content" id="screen-content">
+                                <span class="combo" id="combo" data-parts="Ctrl+Alt+F"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>F</kbd></span>
+                                <span class="typed" id="typed">The quick brown fox jumps over the lazy dog.</span>
+                            </div>
+                        </div>
+                        <div class="board" id="board" aria-hidden="true"></div>
+                        <figcaption class="deck-foot">
+                            <code data-zig>_ = try keyboard.macro("fox").text("The quick brown fox jumps over the lazy dog.").bind("Ctrl+Alt+F").create();</code>
+                        </figcaption>
+                    </figure>
+                    <p class="hint">Press any key to see the line that binds it. <button class="replay" id="replay" type="button" aria-label="Play the macro again"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>F</kbd></button> plays the macro again.</p>
+                </section>
+
+                <section id="kinds" aria-labelledby="kinds-title">
+                    <h2 class="statement" id="kinds-title">Bind a key in <span class="lit">one line</span>.</h2>
+                    <div class="kinds" id="kind-list">
+                        <div class="kind" data-kind="hotkey">
+                            <span class="kind-name">Hotkey</span>
+                            <span class="kind-keys" aria-hidden="true"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>B</kbd></span>
+                            <code class="kind-code" data-zig>keyboard.bind("Ctrl+Shift+B")</code>
+                            <span class="kind-say">A key pressed with an exact set of modifiers.</span>
+                        </div>
+                        <div class="kind" data-kind="chord">
+                            <span class="kind-name">Chord</span>
+                            <span class="kind-keys" aria-hidden="true"><kbd>G</kbd><kbd>G</kbd></span>
+                            <code class="kind-code" data-zig>keyboard.chord(&amp;.{ .g, .g })</code>
+                            <span class="kind-say">A run of keys pressed in order, with each key within a second of the last.</span>
+                        </div>
+                        <div class="kind" data-kind="sequence">
+                            <span class="kind-name">Sequence</span>
+                            <span class="kind-keys" aria-hidden="true"><kbd>H</kbd><kbd>E</kbd><kbd>Y</kbd></span>
+                            <code class="kind-code" data-zig>keyboard.sequence("hey")</code>
+                            <span class="kind-say">A string typed in any window, up to 16 bytes long.</span>
+                        </div>
+                        <div class="kind" data-kind="command">
+                            <span class="kind-name">Command</span>
+                            <span class="kind-keys" aria-hidden="true"><kbd>:</kbd><kbd>S</kbd><kbd>I</kbd><kbd>G</kbd><kbd>Enter</kbd></span>
+                            <code class="kind-code" data-zig>keyboard.command("sig")</code>
+                            <span class="kind-say">A name typed after a colon and finished with Enter, such as :sig.</span>
+                        </div>
+                        <div class="kind" data-kind="macro">
+                            <span class="kind-name">Macro</span>
+                            <span class="kind-keys" aria-hidden="true"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>S</kbd><span class="kind-typed" data-text="Best regards,">Best regards,</span></span>
+                            <code class="kind-code" data-zig>keyboard.macro("signature")</code>
+                            <span class="kind-say">A series of text, keys, and pauses played back from one hotkey.</span>
+                        </div>
+                        <div class="kind" data-kind="timer">
+                            <span class="kind-name">Timer</span>
+                            <span class="kind-keys" aria-hidden="true"><span class="tick"></span></span>
+                            <code class="kind-code" data-zig>keyboard.timer(1000)</code>
+                            <span class="kind-say">A callback on an interval, or a single one with .once().</span>
+                        </div>
+                        <div class="kind" data-kind="mouse">
+                            <span class="kind-name">Mouse</span>
+                            <span class="kind-keys" aria-hidden="true"><span class="mouse"><span></span><span></span></span></span>
+                            <code class="kind-code" data-zig>mouse.bind(.left_down)</code>
+                            <span class="kind-say">A button press, a turn of the wheel, or a move.</span>
+                        </div>
+                    </div>
+                    <p class="kinds-note">A hotkey can also fire once, repeat at an interval while its key is held, or switch on and off with a second key.</p>
+                </section>
+
+                <section id="desktops" aria-labelledby="desktops-title">
+                    <h2 class="statement" id="desktops-title">Same keys on <span class="lit">every desktop</span>.</h2>
+                    <p class="say">On Linux, nimble reads the keyboard below the display server, so one binding works the same on Wayland and X11. On Windows, it hooks the keyboard before any window sees it.</p>
+                    <div class="desktops-bar">
+                        <button class="replay" id="desktops-replay" type="button" aria-label="Press Ctrl+Alt+H on every desktop"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>H</kbd></button>
+                        <code data-zig>keyboard.bind("Ctrl+Alt+H").on(App, &amp;app, App.on_greet)</code>
+                    </div>
+                    <div class="os-grid" id="os-grid">
+                        <figure class="os" data-os="windows"><div class="os-screen" aria-hidden="true"><span class="os-bar"></span><span class="os-window"><span class="os-text">Hello, World!</span></span></div><figcaption><span class="os-name">Windows</span><span class="os-session">Windows 10</span></figcaption></figure>
+                        <figure class="os" data-os="gnome"><div class="os-screen" aria-hidden="true"><span class="os-bar"></span><span class="os-window"><span class="os-text">Hello, World!</span></span></div><figcaption><span class="os-name">GNOME</span><span class="os-session">Wayland</span></figcaption></figure>
+                        <figure class="os" data-os="kde"><div class="os-screen" aria-hidden="true"><span class="os-bar"></span><span class="os-window"><span class="os-text">Hello, World!</span></span></div><figcaption><span class="os-name">KDE Plasma</span><span class="os-session">Wayland</span></figcaption></figure>
+                        <figure class="os" data-os="hyprland"><div class="os-screen" aria-hidden="true"><span class="os-window"><span class="os-text">Hello, World!</span></span><span class="os-side"></span></div><figcaption><span class="os-name">Hyprland</span><span class="os-session">Wayland</span></figcaption></figure>
+                        <figure class="os" data-os="sway"><div class="os-screen" aria-hidden="true"><span class="os-bar"></span><span class="os-window"><span class="os-text">Hello, World!</span></span><span class="os-side"></span></div><figcaption><span class="os-name">Sway</span><span class="os-session">Wayland</span></figcaption></figure>
+                        <figure class="os" data-os="xfce"><div class="os-screen" aria-hidden="true"><span class="os-bar"></span><span class="os-window"><span class="os-text">Hello, World!</span></span></div><figcaption><span class="os-name">Xfce</span><span class="os-session">X11</span></figcaption></figure>
+                    </div>
+                </section>
+
+                <section id="automation" aria-labelledby="automation-title">
+                    <h2 class="statement" id="automation-title">nimble types, clicks, and scrolls <span class="lit">for you</span>.</h2>
+                    <p class="say">Your handlers can control the mouse and keyboard as well as listen to them. nimble moves the cursor, clicks, scrolls, presses keys, and types text through virtual devices on Linux and SendInput on Windows, and it can set the clipboard and paste it.</p>
+                    <div class="split">
+                        <figure class="desktop" id="desktop" aria-hidden="true">
+                            <div class="app" id="app">
+                                <div class="app-bar"><span class="app-dot"></span><span class="app-dot"></span><span class="app-dot"></span><span class="app-title">Files</span></div>
+                                <div class="app-search" id="app-search"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 14 14" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.6"/></svg><span class="app-query" id="app-query">lazy dog</span><span class="app-placeholder" id="app-placeholder" hidden>Search</span></div>
+                                <div class="app-list found" id="app-list">
+                                    <ol class="app-rows" id="app-rows">
+                                        <li class="app-row"><span class="app-thumb"></span><span class="app-name">lazy-dog-park.jpg</span><span class="app-size">2.4 MB</span></li>
+                                        <li class="app-row"><span class="app-thumb"></span><span class="app-name">lazy-dog-sofa.jpg</span><span class="app-size">1.9 MB</span></li>
+                                        <li class="app-row"><span class="app-thumb"></span><span class="app-name">lazy-dog-beach.jpg</span><span class="app-size">3.1 MB</span></li>
+                                        <li class="app-row"><span class="app-thumb"></span><span class="app-name">lazy-dog-snow.jpg</span><span class="app-size">2.7 MB</span></li>
+                                        <li class="app-row"><span class="app-thumb"></span><span class="app-name">lazy-dog-walk.jpg</span><span class="app-size">2.2 MB</span></li>
+                                        <li class="app-row selected"><span class="app-thumb"></span><span class="app-name">lazy-dog-nap.jpg</span><span class="app-size">1.6 MB</span></li>
+                                        <li class="app-row"><span class="app-thumb"></span><span class="app-name">lazy-dog-bath.jpg</span><span class="app-size">2.9 MB</span></li>
+                                        <li class="app-row"><span class="app-thumb"></span><span class="app-name">lazy-dog-sun.jpg</span><span class="app-size">2.0 MB</span></li>
+                                        <li class="app-row"><span class="app-thumb"></span><span class="app-name">lazy-dog-yawn.jpg</span><span class="app-size">1.4 MB</span></li>
+                                    </ol>
+                                    <p class="app-empty">Type to search your files.</p>
+                                </div>
+                                <div class="app-status" id="app-status">9 results</div>
+                            </div>
+                            <p class="desktop-call" id="desktop-call"></p>
+                            <svg class="cursor" id="cursor" viewBox="0 0 17 24"><path d="M1.5 1.5V19.7L6.1 15.3 9.4 22.5 12.5 21.1 9.2 14H15.6Z"/></svg>
+                            <span class="ripple" id="ripple"></span>
+                        </figure>
+                        <figure class="tile code">
+                            <figcaption class="tile-head"><span>src/main.zig</span></figcaption>
+                            <pre><code id="automation-source" data-zig>fn on_find(app: *App, _: *const Key) Response {
+    _ = app.runtime.mouse_move_to(.{ .x = 412, .y = 188 });
+    _ = app.runtime.mouse_click(.left);
+
+    _ = app.runtime.text_send("lazy dog") catch return .pass;
+    _ = app.runtime.key_press(.enter);
+
+    _ = app.runtime.mouse_move_to(.{ .x = 412, .y = 320 });
+    _ = app.runtime.mouse_scroll_down(3);
+    _ = app.runtime.mouse_click(.left);
+
+    return .consume;
+}</code></pre>
+                        </figure>
+                    </div>
+                    <p class="hint"><button class="replay" id="automation-replay" type="button" aria-label="Run the search again"><kbd>F8</kbd></button> runs the search again.</p>
+                </section>
+
+                <section id="start" aria-labelledby="start-title">
+                    <h2 class="statement" id="start-title">Get <span class="lit">started</span>.</h2>
+                    <ol class="steps">
+                        <li class="step">
+                            <h3>Fetch the package</h3>
+                            <p>The package needs Zig 0.17.1 or newer and has no dependencies of its own.</p>
+                            <figure class="tile">
+                                <figcaption class="tile-head"><span>terminal</span><button class="copy" type="button" data-copy="fetch-step">Copy</button></figcaption>
+                                <pre><code id="fetch-step">zig fetch --save git+https://github.com/braycarlson/nimble#<span data-version>v0.1.0</span></code></pre>
+                            </figure>
+                        </li>
+                        <li class="step">
+                            <h3>Import the module</h3>
+                            <figure class="tile">
+                                <figcaption class="tile-head"><span>build.zig</span><button class="copy" type="button" data-copy="build-step">Copy</button></figcaption>
+                                <pre><code id="build-step" data-zig>const nimble = b.dependency("nimble", .{
+    .target = target,
+    .optimize = optimize,
+});
+
+exe.root_module.addImport("nimble", nimble.module("nimble"));</code></pre>
+                            </figure>
+                        </li>
+                        <li class="step">
+                            <h3>Bind a key</h3>
+                            <figure class="tile">
+                                <figcaption class="tile-head"><span>src/main.zig</span><button class="copy" type="button" data-copy="main-step">Copy</button></figcaption>
+                                <pre><code id="main-step" data-zig>const nimble = @import("nimble");
+
+const Keyboard = nimble.KeyboardType(.{ .binding_count_max = 2 });
+
+const Key = nimble.Key;
+const Response = nimble.Response;
+
+const App = struct {
+    runtime: *nimble.Runtime,
+
+    fn on_greet(app: *App, _: *const Key) Response {
+        _ = app.runtime.text_send("Hello, World!") catch return .pass;
+
+        return .consume;
+    }
+
+    fn on_quit(app: *App, _: *const Key) Response {
+        app.runtime.stop();
+
+        return .consume;
+    }
+};
+
+pub fn main() !void {
+    var runtime: nimble.Runtime = undefined;
+
+    try runtime.init(.{ .mode = .grab });
+    defer runtime.deinit();
+
+    var keyboard: Keyboard = undefined;
+
+    try keyboard.init(&amp;runtime, .{ .pass_injected = true });
+    defer keyboard.deinit();
+
+    var app = App{ .runtime = &amp;runtime };
+
+    _ = try keyboard.bind("Ctrl+Alt+H").on(App, &amp;app, App.on_greet);
+    _ = try keyboard.bind("Alt+Q").on(App, &amp;app, App.on_quit);
+
+    try keyboard.start();
+
+    runtime.run();
+}</code></pre>
+                            </figure>
+                        </li>
+                    </ol>
+                </section>
+            </main>
+
+            <footer class="foot">
+                <a class="brand" href="./" aria-label="nimble">
+                    <span class="mark"></span>
+                    <span class="wordmark"></span>
+                </a>
+                <nav aria-label="Project">
+                    <a href="https://github.com/braycarlson/nimble">GitHub</a>
+                    <a href="https://github.com/braycarlson/nimble/releases">Releases</a>
+                    <a href="https://github.com/braycarlson/nimble/blob/main/LICENSE">MIT license</a>
+                </nav>
+            </footer>
+        </div>
+    </div>
+
+    <script>
+        const CTRL = 1;
+        const ALT = 2;
+        const SHIFT = 4;
+        const WIN = 8;
+        const AUTOMATION_CLICK_MS = 260;
+        const AUTOMATION_GAP_MS = 240;
+        const AUTOMATION_GLIDE_MS = 720;
+        const AUTOMATION_LEAD_MS = 500;
+        const AUTOMATION_NOTCH_MS = 150;
+        const AUTOMATION_PRESS_MS = 380;
+        const AUTOMATION_RIPPLE_MS = 420;
+        const AUTOMATION_STROKE_MS = 75;
+        const COPIED_MS = 1600;
+        const DECK_CHORD_MS = 90;
+        const DECK_GAP_MS = 16;
+        const DECK_HOLD_MS = 380;
+        const DECK_LEAD_MS = 700;
+        const DECK_REST_MS = 240;
+        const DECK_STROKE_MS = 30;
+        const KIND_MS = 2900;
+        const OS_GLOW_MS = 700;
+        const OS_PRESS_MS = 380;
+        const OS_STROKE_MS = 45;
+        const RELEASE_URL = "https://api.github.com/repos/braycarlson/nimble/releases/latest";
+        const TAP_MS = 180;
+
+        const keycode_names = [
+            "silent a b c d e f g h i j k l m n o p q r s t u v w x y z",
+            "digit_0 digit_1 digit_2 digit_3 digit_4 digit_5 digit_6 digit_7 digit_8 digit_9",
+            "f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 f23 f24",
+            "backspace tab enter escape space caps_lock num_lock scroll_lock print_screen pause",
+            "insert delete home end page_up page_down arrow_left arrow_up arrow_right arrow_down context_menu",
+            "shift shift_left shift_right control control_left control_right alt alt_left alt_right",
+            "super super_left super_right",
+            "numpad_0 numpad_1 numpad_2 numpad_3 numpad_4 numpad_5 numpad_6 numpad_7 numpad_8 numpad_9",
+            "numpad_add numpad_decimal numpad_divide numpad_multiply numpad_separator numpad_subtract",
+            "backslash backtick bracket_left bracket_right comma equal intl_backslash minus period quote semicolon slash",
+            "browser_back browser_favorites browser_forward browser_home browser_refresh browser_search browser_stop",
+            "launch_application_1 launch_application_2 launch_mail launch_media",
+            "media_next media_play_pause media_previous media_stop volume_down volume_mute volume_up",
+            "clear execute help print select sleep",
+        ].join(" ").split(" ");
+
+        const code_names = {
+            AudioVolumeDown: "volume_down",
+            AudioVolumeMute: "volume_mute",
+            AudioVolumeUp: "volume_up",
+            Backquote: "backtick",
+            LaunchApp1: "launch_application_1",
+            LaunchApp2: "launch_application_2",
+            MediaSelect: "launch_media",
+            MediaTrackNext: "media_next",
+            MediaTrackPrevious: "media_previous",
+            MetaLeft: "super_left",
+            MetaRight: "super_right",
+            NumpadComma: "numpad_separator",
+        };
+
+        const labels = {
+            alt_left: "Alt",
+            alt_right: "Alt",
+            arrow_down: "Down",
+            arrow_left: "Left",
+            arrow_right: "Right",
+            arrow_up: "Up",
+            backslash: "\\",
+            backtick: "`",
+            bracket_left: "[",
+            bracket_right: "]",
+            caps_lock: "Caps",
+            comma: ",",
+            control_left: "Ctrl",
+            control_right: "Ctrl",
+            equal: "=",
+            escape: "Esc",
+            minus: "-",
+            period: ".",
+            quote: "'",
+            semicolon: ";",
+            shift_left: "Shift",
+            shift_right: "Shift",
+            slash: "/",
+            super_left: "Super",
+            super_right: "Super",
+        };
+
+        const modifier_keys = {
+            alt_left: ALT,
+            alt_right: ALT,
+            control_left: CTRL,
+            control_right: CTRL,
+            shift_left: SHIFT,
+            shift_right: SHIFT,
+            super_left: WIN,
+            super_right: WIN,
+        };
+
+        const pattern_keys = {
+            arrow_down: "Down",
+            arrow_left: "Left",
+            arrow_right: "Right",
+            arrow_up: "Up",
+            backslash: "\\\\",
+            backspace: "Backspace",
+            backtick: "`",
+            bracket_left: "[",
+            bracket_right: "]",
+            comma: ",",
+            delete: "Delete",
+            end: "End",
+            enter: "Enter",
+            equal: "=",
+            escape: "Esc",
+            home: "Home",
+            insert: "Insert",
+            minus: "-",
+            page_down: "PageDown",
+            page_up: "PageUp",
+            period: ".",
+            quote: "'",
+            semicolon: ";",
+            slash: "/",
+            space: "Space",
+            tab: "Tab",
+        };
+
+        const board_layout = [
+            "Backquote Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal Backspace:2",
+            "Tab:1.5 KeyQ KeyW KeyE KeyR KeyT KeyY KeyU KeyI KeyO KeyP BracketLeft BracketRight Backslash:1.5",
+            "CapsLock:1.75 KeyA KeyS KeyD KeyF KeyG KeyH KeyJ KeyK KeyL Semicolon Quote Enter:2.25",
+            "ShiftLeft:2.25 KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash ShiftRight:2.75",
+            "ControlLeft:1.5 MetaLeft:1.25 AltLeft:1.25 Space:7 AltRight:1.25 MetaRight:1.25 ControlRight:1.5",
+        ];
+
+        const deck_combo = ["ControlLeft", "AltLeft", "KeyF"];
+        const deck_parts = ["Ctrl", "Alt", "F"];
+        const deck_text = "The quick brown fox jumps over the lazy dog.";
+        const scrolling = new Set(["ArrowDown", "ArrowLeft", "ArrowRight", "ArrowUp", "End", "Home", "PageDown", "PageUp", "Space", "Tab"]);
+        const motion = matchMedia("(prefers-reduced-motion: reduce)");
+
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+        const name_of_code = (code) => {
+            if (code in code_names) return code_names[code];
+            if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+            if (/^Digit[0-9]$/.test(code)) return `digit_${code.slice(5)}`;
+            if (/^Numpad[0-9]$/.test(code)) return `numpad_${code.slice(6)}`;
+
+            return code.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+        };
+
+        const label_of = (name) => {
+            if (name in labels) return labels[name];
+            if (name.length === 1) return name.toUpperCase();
+            if (name.startsWith("digit_")) return name.slice(6);
+            if (/^f[0-9]+$/.test(name)) return name.toUpperCase();
+
+            return name.split("_").map((word) => word[0].toUpperCase() + word.slice(1)).join(" ");
+        };
+
+        const modifier_parts = (modifiers) => {
+            const parts = [];
+
+            if (modifiers & CTRL) parts.push("Ctrl");
+            if (modifiers & ALT) parts.push("Alt");
+            if (modifiers & SHIFT) parts.push("Shift");
+            if (modifiers & WIN) parts.push("Win");
+
+            return parts;
+        };
+
+        const combo_of = (name, modifiers) => {
+            const own = modifier_keys[name] ?? 0;
+
+            return [...modifier_parts(modifiers & ~own), label_of(name)];
+        };
+
+        const pattern_key_of = (name) => {
+            if (name in pattern_keys) return pattern_keys[name];
+            if (/^[a-z]$/.test(name)) return name.toUpperCase();
+            if (/^digit_[0-9]$/.test(name)) return name.slice(6);
+            if (/^f([1-9]|1[0-2])$/.test(name)) return name.toUpperCase();
+
+            return null;
+        };
+
+        const binding_of = (name, modifiers) => {
+            const held = modifier_parts(modifiers);
+            const key = pattern_key_of(name);
+
+            if (key !== null) return `keyboard.bind("${[...held, key].join("+")}")`;
+            if (held.length === 0) return `keyboard.bind_key(.${name}, .{})`;
+
+            const fields = held.map((part) => `.${part.toLowerCase()} = true`).join(", ");
+
+            return `keyboard.bind_key(.${name}, nimble.Modifier.from(.{ ${fields} }))`;
+        };
+
+        const stroke_of = (character) => {
+            if (character === " ") return { code: "Space", shift: false };
+            if (character === ".") return { code: "Period", shift: false };
+
+            return { code: `Key${character.toUpperCase()}`, shift: character !== character.toLowerCase() };
+        };
+
+        const modifiers_of = (event) => {
+            let flags = 0;
+
+            if (event.ctrlKey) flags |= CTRL;
+            if (event.altKey) flags |= ALT;
+            if (event.shiftKey) flags |= SHIFT;
+            if (event.metaKey) flags |= WIN;
+
+            return flags;
+        };
+
+        const typing_elsewhere = (event) => {
+            if (event.target.closest("input, textarea, select, [contenteditable]") !== null) return true;
+            if (event.target.closest("button, a") === null) return false;
+
+            return event.code === "Enter" || event.code === "NumpadEnter" || event.code === "Space";
+        };
+
+        const deck = document.getElementById("deck");
+        const board = document.getElementById("board");
+        const screen_content = document.getElementById("screen-content");
+        const combo = document.getElementById("combo");
+        const typed = document.getElementById("typed");
+        const replay = document.getElementById("replay");
+        const caret = document.createElement("span");
+        const board_keys = new Map();
+        const board_latched = new Set();
+        let deck_running = false;
+        let deck_started = false;
+        let deck_visible = false;
+        let screen = { code: false, parts: deck_parts, text: deck_text };
+
+        caret.className = "caret";
+
+        const build_board = () => {
+            for (const row of board_layout) {
+                for (const entry of row.split(" ")) {
+                    const [code, units] = entry.split(":");
+                    const name = name_of_code(code);
+                    const label = label_of(name);
+                    const key = document.createElement("span");
+
+                    key.className = "key";
+                    key.dataset.code = code;
+                    key.style.setProperty("--span", String(Number(units ?? "1") * 4));
+
+                    if (name === "super_left" || name === "super_right") {
+                        const mark = document.createElement("span");
+
+                        mark.className = "mark";
+                        key.append(mark);
+                    } else if (code === "Space") {
+                        key.classList.add("space");
+                    } else {
+                        key.textContent = label;
+                        key.classList.toggle("wide", label.length > 1);
+                    }
+
+                    board.append(key);
+                    board_keys.set(code, key);
+                }
+            }
+        };
+
+        const board_press = (code, down) => {
+            const key = board_keys.get(code);
+            if (key === undefined) return;
+
+            key.classList.toggle("on", down);
+
+            if (!down) key.classList.add("trace");
+        };
+
+        const show_combo = (parts) => {
+            const joined = parts.join("+");
+
+            if (combo.dataset.parts === joined) return;
+
+            combo.dataset.parts = joined;
+
+            combo.replaceChildren(...parts.map((part) => {
+                const cap = document.createElement("kbd");
+
+                cap.textContent = part;
+
+                return cap;
+            }));
+        };
+
+        const fit_screen = () => {
+            const frame = screen_content.parentElement;
+            const style = getComputedStyle(frame);
+            const height = frame.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+            const width = frame.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            const ratio = Math.min(1, height / screen_content.offsetHeight, width / screen_content.scrollWidth);
+
+            screen_content.style.alignSelf = ratio < 1 ? "start" : "";
+            screen_content.style.scale = ratio < 1 ? String(ratio) : "";
+        };
+
+        const render_screen = (state, pending = []) => {
+            if (pending.length > 0) {
+                show_combo(pending);
+                typed.classList.add("code");
+                typed.replaceChildren(`keyboard.bind("${pending.join("+")}+`, caret, "\")");
+                fit_screen();
+
+                return;
+            }
+
+            show_combo(state.parts);
+            typed.classList.toggle("code", state.code);
+            typed.replaceChildren(state.text, caret);
+            fit_screen();
+        };
+
+        const show_binding = (name, modifiers) => {
+            screen = {
+                code: true,
+                parts: combo_of(name, modifiers),
+                text: binding_of(name, modifiers),
+            };
+
+            render_screen(screen);
+        };
+
+        const deck_finish = () => {
+            const codes = [...deck_combo];
+
+            for (const character of deck_text) {
+                const stroke = stroke_of(character);
+
+                codes.push(stroke.code);
+
+                if (stroke.shift) codes.push("ShiftLeft");
+            }
+
+            for (const code of codes) {
+                board_keys.get(code)?.classList.add("trace");
+            }
+
+            screen = { code: false, parts: deck_parts, text: deck_text };
+            render_screen(screen);
+        };
+
+        const deck_play = async () => {
+            if (deck_running) return;
+
+            if (motion.matches) {
+                deck_finish();
+
+                return;
+            }
+
+            deck_running = true;
+            screen = { code: false, parts: deck_parts, text: "" };
+            render_screen(screen);
+
+            const caps = [...combo.children];
+
+            for (const [index, code] of deck_combo.entries()) {
+                board_press(code, true);
+                caps[index].classList.add("on");
+                await sleep(DECK_CHORD_MS);
+            }
+
+            await sleep(DECK_HOLD_MS);
+
+            for (const [index, code] of deck_combo.entries()) {
+                board_press(code, false);
+                caps[index].classList.remove("on");
+            }
+
+            await sleep(DECK_REST_MS);
+
+            for (const character of deck_text) {
+                const stroke = stroke_of(character);
+
+                if (stroke.shift) board_press("ShiftLeft", true);
+
+                board_press(stroke.code, true);
+                screen.text += character;
+                render_screen(screen);
+                await sleep(DECK_STROKE_MS);
+                board_press(stroke.code, false);
+
+                if (stroke.shift) board_press("ShiftLeft", false);
+
+                await sleep(DECK_GAP_MS);
+            }
+
+            deck_running = false;
+        };
+
+        const deck_start = async () => {
+            if (deck_started) return;
+
+            deck_started = true;
+            await document.fonts.ready;
+            await sleep(DECK_LEAD_MS);
+            deck_play();
+        };
+
+        const deck_key_down = (code, modifiers) => {
+            const name = name_of_code(code);
+            if (!keycode_names.includes(name)) return;
+
+            board_press(code, true);
+
+            if (deck_running) return;
+
+            if (name in modifier_keys) {
+                render_screen(screen, modifier_parts(modifiers));
+
+                return;
+            }
+
+            if (name === "f" && modifiers === (CTRL | ALT)) {
+                deck_play();
+
+                return;
+            }
+
+            show_binding(name, modifiers);
+        };
+
+        const deck_key_up = (code, modifiers) => {
+            const name = name_of_code(code);
+
+            board_press(code, false);
+
+            if (deck_running) return;
+            if (!(name in modifier_keys)) return;
+
+            render_screen(screen, modifier_parts(modifiers));
+        };
+
+        const latched_modifiers = () => {
+            let held = 0;
+
+            for (const code of board_latched) {
+                held |= modifier_keys[name_of_code(code)];
+            }
+
+            return held;
+        };
+
+        const board_latch = (code) => {
+            if (board_latched.has(code)) {
+                board_latched.delete(code);
+                board_keys.get(code).classList.add("trace");
+            } else {
+                board_latched.add(code);
+            }
+
+            board_keys.get(code).classList.toggle("latched", board_latched.has(code));
+
+            if (!deck_running) render_screen(screen, modifier_parts(latched_modifiers()));
+        };
+
+        const board_tap = (code) => {
+            const name = name_of_code(code);
+            const held = latched_modifiers();
+
+            if (name in modifier_keys) {
+                board_latch(code);
+
+                return;
+            }
+
+            for (const latched of board_latched) {
+                board_keys.get(latched).classList.replace("latched", "trace");
+            }
+
+            board_latched.clear();
+            board_press(code, true);
+            setTimeout(() => board_press(code, false), TAP_MS);
+
+            if (deck_running) return;
+
+            if (name === "f" && held === (CTRL | ALT)) {
+                deck_play();
+
+                return;
+            }
+
+            show_binding(name, held);
+        };
+
+        const deck_clear = () => {
+            for (const key of board.querySelectorAll(".key.on")) {
+                key.classList.remove("on");
+            }
+        };
+
+        document.addEventListener("keydown", (event) => {
+            if (event.repeat) return;
+            if (scrolling.has(event.code)) return;
+            if (typing_elsewhere(event)) return;
+            if (!deck_visible) return;
+
+            deck_key_down(event.code, modifiers_of(event));
+        });
+
+        document.addEventListener("keyup", (event) => {
+            if (deck_visible) deck_key_up(event.code, modifiers_of(event));
+        });
+
+        board.addEventListener("click", (event) => {
+            const key = event.target.closest(".key");
+
+            if (key !== null) board_tap(key.dataset.code);
+        });
+
+        replay.addEventListener("click", () => deck_play());
+
+        new IntersectionObserver((entries) => {
+            deck_visible = entries[0].isIntersecting;
+
+            if (deck_visible) deck_start();
+        }, { threshold: 0.3 }).observe(deck);
+
+        new ResizeObserver(fit_screen).observe(deck);
+        document.fonts.ready.then(fit_screen);
+
+        const kind_rows = [...document.querySelectorAll(".kind")];
+        let kinds_visible = false;
+        let kinds_running = false;
+        let kind_index = 0;
+        let kind_token = 0;
+        let kinds_paused_until = 0;
+
+        const kind_frames = {
+            chord: [[0], [], [1]],
+            command: [[0], [1], [2], [3], [4]],
+            hotkey: [[0, 1, 2]],
+            macro: [[0, 1, 2]],
+            mouse: [[0], [], [0]],
+            sequence: [[0], [1], [2]],
+            timer: [],
+        };
+
+        const play_kind = async (row) => {
+            const token_value = ++kind_token;
+            const caps = [...row.querySelectorAll("kbd")];
+            const typed_text = row.querySelector(".kind-typed");
+            const tick = row.querySelector(".tick");
+            const buttons = [...row.querySelectorAll(".mouse span")];
+            const live = () => token_value === kind_token;
+
+            for (const element of document.querySelectorAll(".kind .on")) {
+                element.classList.remove("on");
+            }
+
+            kind_rows.forEach((other) => other.classList.toggle("active", other === row));
+
+            if (typed_text) typed_text.textContent = "";
+
+            for (const frame of kind_frames[row.dataset.kind]) {
+                caps.forEach((cap, index) => cap.classList.toggle("on", frame.includes(index)));
+
+                if (buttons.length > 0) buttons[0].classList.toggle("on", frame.includes(0));
+
+                await sleep(frame.length === 0 ? 180 : 380);
+
+                if (!live()) return;
+            }
+
+            caps.forEach((cap) => cap.classList.remove("on"));
+            buttons.forEach((button) => button.classList.remove("on"));
+
+            if (typed_text) {
+                const text = typed_text.dataset.text;
+
+                for (let index = 1; index <= text.length; index += 1) {
+                    typed_text.textContent = text.slice(0, index);
+                    await sleep(55);
+
+                    if (!live()) return;
+                }
+            }
+
+            if (tick) {
+                for (let beat = 0; beat < 2; beat += 1) {
+                    tick.classList.add("on");
+                    await sleep(300);
+                    tick.classList.remove("on");
+                    await sleep(700);
+
+                    if (!live()) return;
+                }
+            }
+        };
+
+        const kinds_loop = async () => {
+            if (kinds_running || motion.matches) return;
+
+            kinds_running = true;
+
+            while (kinds_visible) {
+                if (performance.now() >= kinds_paused_until) {
+                    play_kind(kind_rows[kind_index]);
+                    kind_index = (kind_index + 1) % kind_rows.length;
+                }
+
+                await sleep(KIND_MS);
+            }
+
+            kinds_running = false;
+        };
+
+        for (const [index, row] of kind_rows.entries()) {
+            row.addEventListener("click", () => {
+                kinds_paused_until = performance.now() + KIND_MS * 2;
+                kind_index = (index + 1) % kind_rows.length;
+
+                if (!motion.matches) play_kind(row);
+            });
+        }
+
+        new IntersectionObserver((entries) => {
+            kinds_visible = entries[0].isIntersecting;
+
+            if (kinds_visible) kinds_loop();
+        }, { threshold: 0.25 }).observe(document.getElementById("kind-list"));
+
+        const os_tiles = [...document.querySelectorAll(".os")];
+        const os_replay = document.getElementById("desktops-replay");
+        const os_keys = [...os_replay.querySelectorAll("kbd")];
+        const os_text = "Hello, World!";
+        let os_played = false;
+        let os_token = 0;
+        let os_visible = false;
+
+        const os_reset = () => {
+            for (const tile of os_tiles) {
+                tile.classList.remove("on");
+                tile.querySelector(".os-text").replaceChildren();
+            }
+        };
+
+        const os_finish = () => {
+            for (const tile of os_tiles) {
+                tile.classList.remove("on");
+                tile.querySelector(".os-text").replaceChildren(os_text);
+            }
+        };
+
+        const os_type = async (tile, live) => {
+            const element = tile.querySelector(".os-text");
+            const os_caret = document.createElement("span");
+
+            os_caret.className = "caret";
+            tile.classList.add("on");
+
+            for (let index = 1; index <= os_text.length; index += 1) {
+                element.replaceChildren(os_text.slice(0, index), os_caret);
+                await sleep(OS_STROKE_MS);
+
+                if (!live()) return;
+            }
+
+            element.replaceChildren(os_text);
+            await sleep(OS_GLOW_MS);
+
+            if (live()) tile.classList.remove("on");
+        };
+
+        const os_play = async () => {
+            os_token += 1;
+
+            const token = os_token;
+            const live = () => token === os_token;
+
+            if (motion.matches) {
+                os_finish();
+
+                return;
+            }
+
+            os_reset();
+            os_keys.forEach((key) => key.classList.add("on"));
+            await sleep(OS_PRESS_MS);
+            os_keys.forEach((key) => key.classList.remove("on"));
+
+            if (!live()) return;
+
+            await Promise.all(os_tiles.map((tile) => os_type(tile, live)));
+        };
+
+        addEventListener("blur", deck_clear);
+
+        os_replay.addEventListener("click", () => os_play());
+
+        document.addEventListener("keydown", (event) => {
+            if (!os_visible || event.repeat) return;
+            if (event.code !== "KeyH" || !event.ctrlKey || !event.altKey) return;
+
+            event.preventDefault();
+            os_play();
+        });
+
+        new IntersectionObserver((entries) => {
+            if (!entries[0].isIntersecting || os_played) return;
+
+            os_played = true;
+            os_play();
+        }, { threshold: 0.4 }).observe(document.getElementById("os-grid"));
+
+        new IntersectionObserver((entries) => {
+            os_visible = entries[0].isIntersecting;
+        }).observe(document.getElementById("desktops"));
+
+        const desktop = document.getElementById("desktop");
+        const desktop_call = document.getElementById("desktop-call");
+        const desktop_cursor = document.getElementById("cursor");
+        const desktop_ripple = document.getElementById("ripple");
+        const app_window = document.getElementById("app");
+        const app_search = document.getElementById("app-search");
+        const app_query = document.getElementById("app-query");
+        const app_placeholder = document.getElementById("app-placeholder");
+        const app_list = document.getElementById("app-list");
+        const app_rows = document.getElementById("app-rows");
+        const app_status = document.getElementById("app-status");
+        const automation_replay = document.getElementById("automation-replay");
+        const automation_source = document.getElementById("automation-source");
+        const automation_key = automation_replay.querySelector("kbd");
+        const app_text = document.createTextNode("");
+        const app_caret = document.createElement("span");
+        const automation_query = "lazy dog";
+        const automation_scroll_rows = 3;
+        const target_rest = { element: app_window, x: 0.84, y: 0.86 };
+        const target_result = { element: app_list, x: 0.58, y: 0.5 };
+        const target_search = { element: app_search, x: 0.7, y: 0.56 };
+        let automation_lines = [];
+        let automation_played = false;
+        let automation_token = 0;
+        let automation_visible = false;
+        let cursor_target = null;
+
+        app_caret.className = "caret";
+
+        const desktop_point = (target) => {
+            const frame = desktop.getBoundingClientRect();
+            const box = target.element.getBoundingClientRect();
+
+            return {
+                x: box.left - frame.left + box.width * target.x,
+                y: box.top - frame.top + box.height * target.y,
+            };
+        };
+
+        const cursor_transform = (point) => `translate(${point.x - 1.5}px, ${point.y - 1.5}px)`;
+
+        const cursor_place = (target) => {
+            cursor_target = target;
+            desktop_cursor.getAnimations().forEach((animation) => animation.cancel());
+            desktop_cursor.style.transform = cursor_transform(desktop_point(target));
+        };
+
+        const cursor_glide = async (target) => {
+            const from = desktop_cursor.style.transform;
+            const to = cursor_transform(desktop_point(target));
+
+            cursor_target = target;
+
+            const animation = desktop_cursor.animate(
+                [
+                    { transform: from },
+                    { transform: to },
+                ],
+                { duration: AUTOMATION_GLIDE_MS, easing: "cubic-bezier(0.45, 0, 0.2, 1)", fill: "forwards" },
+            );
+
+            try {
+                await animation.finished;
+            } catch {
+                return;
+            }
+
+            desktop_cursor.style.transform = to;
+            animation.cancel();
+        };
+
+        const desktop_click = (target) => {
+            const point = desktop_point(target);
+            const at = `translate(${point.x - 15}px, ${point.y - 15}px)`;
+
+            desktop_ripple.animate(
+                [
+                    { opacity: 0.9, transform: `${at} scale(0.3)` },
+                    { opacity: 0, transform: `${at} scale(1.5)` },
+                ],
+                { duration: AUTOMATION_RIPPLE_MS, easing: "ease-out" },
+            );
+        };
+
+        const app_type = (text) => {
+            app_text.data = text;
+            app_placeholder.hidden = text.length > 0;
+        };
+
+        const app_focus = (focused) => {
+            app_search.classList.toggle("focus", focused);
+
+            if (focused) {
+                app_query.append(app_caret);
+            } else {
+                app_caret.remove();
+            }
+        };
+
+        const app_found = (found) => {
+            app_list.classList.toggle("found", found);
+            app_status.textContent = found ? `${app_rows.children.length} results` : "";
+        };
+
+        const app_scroll = (rows) => {
+            const height = app_rows.firstElementChild.offsetHeight;
+
+            app_rows.style.translate = `0 ${-rows * height}px`;
+            app_rows.dataset.rows = String(rows);
+        };
+
+        const app_select = (index) => {
+            [...app_rows.children].forEach((row, row_index) => row.classList.toggle("selected", row_index === index));
+        };
+
+        const app_row_under = (target) => {
+            const height = app_rows.firstElementChild.offsetHeight;
+            const visible = Math.round(app_list.clientHeight / height);
+
+            return Number(app_rows.dataset.rows) + Math.floor(target.y * visible);
+        };
+
+        const automation_call_of = (index) => {
+            if (index === 0) return "F8";
+
+            const text = automation_lines[index].textContent.trim();
+
+            return text.replace(/^_ = app\.runtime\./, "").replace(/( catch .*)?;$/, "");
+        };
+
+        const automation_light = (index) => {
+            automation_lines.forEach((line, line_index) => line.classList.toggle("on", line_index === index));
+            desktop_call.textContent = index < 0 ? "" : automation_call_of(index);
+        };
+
+        const automation_press = async () => {
+            automation_key.classList.add("on");
+            await sleep(AUTOMATION_PRESS_MS);
+            automation_key.classList.remove("on");
+        };
+
+        const automation_focus = async () => {
+            desktop_click(target_search);
+            app_focus(true);
+            await sleep(AUTOMATION_CLICK_MS);
+        };
+
+        const automation_type = async (live) => {
+            for (let index = 1; index <= automation_query.length; index += 1) {
+                app_type(automation_query.slice(0, index));
+                await sleep(AUTOMATION_STROKE_MS);
+
+                if (!live()) return;
+            }
+        };
+
+        const automation_enter = async () => {
+            app_found(true);
+            await sleep(AUTOMATION_CLICK_MS);
+        };
+
+        const automation_scroll = async (live) => {
+            for (let notch = 1; notch <= automation_scroll_rows; notch += 1) {
+                app_scroll(notch);
+                await sleep(AUTOMATION_NOTCH_MS);
+
+                if (!live()) return;
+            }
+        };
+
+        const automation_pick = async () => {
+            desktop_click(target_result);
+            app_focus(false);
+            app_select(app_row_under(target_result));
+            await sleep(AUTOMATION_CLICK_MS);
+        };
+
+        const automation_steps = [
+            { line: 0, run: automation_press },
+            { line: 1, run: () => cursor_glide(target_search) },
+            { line: 2, run: automation_focus },
+            { line: 4, run: automation_type },
+            { line: 5, run: automation_enter },
+            { line: 7, run: () => cursor_glide(target_result) },
+            { line: 8, run: automation_scroll },
+            { line: 9, run: automation_pick },
+            { line: 11, run: async () => {} },
+        ];
+
+        const automation_reset = () => {
+            app_type("");
+            app_focus(false);
+            app_found(false);
+            app_scroll(0);
+            app_select(-1);
+            cursor_place(target_rest);
+            automation_light(-1);
+        };
+
+        const automation_finish = () => {
+            app_type(automation_query);
+            app_focus(false);
+            app_found(true);
+            app_scroll(automation_scroll_rows);
+            app_select(app_row_under(target_result));
+            cursor_place(target_result);
+            automation_light(automation_steps.at(-1).line);
+        };
+
+        const automation_play = async (lead_ms) => {
+            automation_token += 1;
+
+            const token = automation_token;
+            const live = () => token === automation_token;
+
+            if (motion.matches) {
+                automation_finish();
+
+                return;
+            }
+
+            automation_reset();
+            await sleep(lead_ms);
+
+            for (const step of automation_steps) {
+                if (!live()) return;
+
+                automation_light(step.line);
+                await step.run(live);
+                await sleep(AUTOMATION_GAP_MS);
+            }
+        };
+
+        new IntersectionObserver((entries) => {
+            if (!entries[0].isIntersecting || automation_played) return;
+
+            automation_played = true;
+            automation_play(AUTOMATION_LEAD_MS);
+        }, { threshold: 0.5 }).observe(desktop);
+
+        new IntersectionObserver((entries) => {
+            automation_visible = entries[0].isIntersecting;
+        }).observe(document.getElementById("automation"));
+
+        new ResizeObserver(() => {
+            if (cursor_target !== null) cursor_place(cursor_target);
+        }).observe(desktop);
+
+        automation_replay.addEventListener("click", () => automation_play(0));
+
+        document.addEventListener("keydown", (event) => {
+            if (!automation_visible || event.repeat) return;
+            if (event.code !== "F8") return;
+
+            event.preventDefault();
+            automation_play(0);
+        });
+
+        const zig_pattern = /("(?:[^"\\]|\\.)*")|(@[A-Za-z_]\w*)|\b(const|var|fn|pub|return|try|defer|errdefer|struct|enum|if|else|while|for|switch|catch|orelse|undefined|null|true|false|and|or|comptime|void)\b/g;
+
+        const escape_html = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+        const highlight = (element) => {
+            const source = element.textContent;
+            let html = "";
+            let cursor = 0;
+
+            for (const match of source.matchAll(zig_pattern)) {
+                const kind = match[1] ? "s" : match[2] ? "b" : "k";
+
+                html += escape_html(source.slice(cursor, match.index));
+                html += `<span class="${kind}">${escape_html(match[0])}</span>`;
+                cursor = match.index + match[0].length;
+            }
+
+            element.innerHTML = html + escape_html(source.slice(cursor));
+        };
+
+        document.querySelectorAll("[data-zig]").forEach(highlight);
+
+        automation_source.innerHTML = automation_source.innerHTML.split("\n").map((line) => `<span class="ln">${line}</span>`).join("");
+        automation_lines = [...automation_source.querySelectorAll(".ln")];
+        app_query.replaceChildren(app_text);
+
+        if (motion.matches) {
+            automation_finish();
+        } else {
+            automation_reset();
+            os_reset();
+        }
+
+        for (const button of document.querySelectorAll("[data-copy]")) {
+            button.addEventListener("click", () => {
+                const source = document.getElementById(button.dataset.copy);
+
+                navigator.clipboard.writeText(source.textContent).then(() => {
+                    button.textContent = "Copied";
+
+                    setTimeout(() => {
+                        button.textContent = "Copy";
+                    }, COPIED_MS);
+                });
+            });
+        }
+
+        const show_release = (release) => {
+            if (!/^v\d+\.\d+\.\d+$/.test(release.tag_name)) return;
+
+            for (const element of document.querySelectorAll("[data-version]")) {
+                element.textContent = release.tag_name;
+            }
+        };
+
+        fetch(RELEASE_URL)
+            .then((response) => response.ok ? response.json() : Promise.reject(response.status))
+            .then(show_release)
+            .catch(() => {});
+
+        build_board();
+
+        if (motion.matches) {
+            deck_finish();
+        } else {
+            screen = { code: false, parts: deck_parts, text: "" };
+            render_screen(screen);
+        }
+    </script>
+</body>
+</html>

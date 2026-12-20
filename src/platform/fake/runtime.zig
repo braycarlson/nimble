@@ -26,7 +26,7 @@ pub fn init(options: Options) Runtime {
         .grab_wanted = options.mode == .grab,
     };
 
-    assert(result.options.wayland_display == null);
+    assert(result.options.environ.block.isEmpty());
     assert(result.mode() == options.mode);
 
     return result;

@@ -111,7 +111,7 @@ pub fn procedure(
     keyboard: *Keyboard,
     rescue: *Rescue,
     runtime: *Runtime,
-    code: c_int,
+    code: win32.INT,
     wparam: win32.WPARAM,
     lparam: win32.LPARAM,
 ) win32.LRESULT {

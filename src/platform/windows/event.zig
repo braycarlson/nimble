@@ -35,7 +35,7 @@ pub fn parse_key(wparam: win32.WPARAM, lparam: win32.LPARAM) ?Key {
     }
 
     const virtual_key: u8 = @truncate(data.vkCode);
-    const code = mapping.from_native(virtual_key) orelse return null;
+    const code = mapping.from_native(virtual_key) orelse .unidentified;
 
     const result = Key{
         .value = code,
@@ -89,7 +89,7 @@ pub fn parse_mouse(wparam: win32.WPARAM, lparam: win32.LPARAM) ?MouseEvent {
     return result;
 }
 
-pub fn wheel_steps(mouse_data_word: u32) i32 {
+pub fn wheel_steps(mouse_data_word: win32.DWORD) i32 {
     assert(win32.WHEEL_DELTA == 120);
 
     const high: i16 = @bitCast(@as(u16, @truncate(mouse_data_word >> 16)));
@@ -234,7 +234,7 @@ test "every neutral kind is reachable from a mouse message" {
     try testing.expectEqual(MouseButton.x2, released.button().?);
 }
 
-fn hook_mouse(x: i32, y: i32, mouse_data_word: u32) win32.MSLLHOOKSTRUCT {
+fn hook_mouse(x: win32.LONG, y: win32.LONG, mouse_data_word: win32.DWORD) win32.MSLLHOOKSTRUCT {
     return win32.MSLLHOOKSTRUCT{
         .pt = .{ .x = x, .y = y },
         .mouseData = mouse_data_word,
@@ -244,7 +244,7 @@ fn hook_mouse(x: i32, y: i32, mouse_data_word: u32) win32.MSLLHOOKSTRUCT {
     };
 }
 
-fn hook_mouse_tagged(flags: u32, extra: usize) win32.MSLLHOOKSTRUCT {
+fn hook_mouse_tagged(flags: win32.DWORD, extra: win32.ULONG_PTR) win32.MSLLHOOKSTRUCT {
     return win32.MSLLHOOKSTRUCT{
         .pt = .{ .x = 0, .y = 0 },
         .mouseData = 0,
@@ -255,9 +255,9 @@ fn hook_mouse_tagged(flags: u32, extra: usize) win32.MSLLHOOKSTRUCT {
 }
 
 fn hook_key(
-    virtual_key: u32,
+    virtual_key: win32.DWORD,
     flags: win32.KBDLLHOOKSTRUCT_FLAGS,
-    extra: usize,
+    extra: win32.ULONG_PTR,
 ) win32.KBDLLHOOKSTRUCT {
     return win32.KBDLLHOOKSTRUCT{
         .vkCode = virtual_key,
@@ -318,10 +318,15 @@ test "an out of range virtual key produces no neutral key" {
     try testing.expect(parse_key(win32.WM_KEYDOWN, @intCast(@intFromPtr(&above))) == null);
 }
 
-test "an unmapped virtual key produces no neutral key" {
+test "an unmapped virtual key reaches hooks as unidentified" {
     var data = hook_key(0x07, .{}, 0);
 
-    try testing.expect(parse_key(win32.WM_KEYDOWN, @intCast(@intFromPtr(&data))) == null);
+    const parsed = parse_key(win32.WM_KEYDOWN, @intCast(@intFromPtr(&data))) orelse {
+        return error.KeyMissing;
+    };
+
+    try testing.expectEqual(Keycode.unidentified, parsed.value);
+    try testing.expect(parsed.down);
 }
 
 test "a hook message without a payload produces no neutral event" {

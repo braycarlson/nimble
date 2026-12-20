@@ -92,8 +92,7 @@ pub fn TimerRegistryType(comptime capacity: u32) type {
             context: ?*anyopaque,
             options: Options,
         ) (CapacityError || RequestError)!u32 {
-            if (interval_ms < interval_ms_min) return error.IntervalInvalid;
-            if (interval_ms > interval_ms_max) return error.IntervalInvalid;
+            if (!interval_is_valid(interval_ms)) return error.IntervalInvalid;
             assert(context != null);
 
             instance.base.lock();
@@ -278,6 +277,11 @@ pub fn TimerRegistryType(comptime capacity: u32) type {
             instance.base.clear();
         }
     };
+}
+
+pub fn interval_is_valid(interval_ms: u32) bool {
+    if (interval_ms < interval_ms_min) return false;
+    return interval_ms <= interval_ms_max;
 }
 
 const TestContext = struct {

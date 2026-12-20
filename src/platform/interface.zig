@@ -27,6 +27,126 @@ pub const Capabilities = struct {
     window_targeted_input: bool,
 };
 
+pub const ClipboardEvent = union(enum) {
+    read: ClipboardFormat,
+    lost,
+};
+
+pub const ClipboardEvents = struct {
+    items: [clipboard_event_count_max]ClipboardEvent = undefined,
+    count: u8 = 0,
+
+    pub fn push(events: *ClipboardEvents, event: ClipboardEvent) void {
+        assert(events.count < clipboard_event_count_max);
+
+        events.items[events.count] = event;
+        events.count += 1;
+
+        assert(events.count <= clipboard_event_count_max);
+    }
+
+    pub fn is_full(events: *const ClipboardEvents) bool {
+        assert(events.count <= clipboard_event_count_max);
+
+        return events.count == clipboard_event_count_max;
+    }
+
+    pub fn slice(events: *const ClipboardEvents) []const ClipboardEvent {
+        assert(events.count <= clipboard_event_count_max);
+
+        return events.items[0..events.count];
+    }
+};
+
+pub const ClipboardFormat = enum(u8) {
+    text,
+    files,
+};
+
+pub const ClipboardHistory = enum(u8) {
+    recorded,
+    excluded,
+};
+
+pub const ClipboardObserver = struct {
+    context: *anyopaque,
+    invoke: *const fn (context: *anyopaque, event: ClipboardEvent) void,
+};
+
+pub const ClipboardOffer = struct {
+    text: []const u8 = "",
+    files: []const []const u8 = &.{},
+    history: ClipboardHistory = .recorded,
+};
+
+pub const ClipboardPathStyle = enum(u8) {
+    posix,
+    windows,
+};
+
+pub const ClipboardStore = struct {
+    text_bytes: [clipboard_text_bytes_max]u8 = undefined,
+    text_length: u32 = 0,
+    path_bytes: [clipboard_file_count_max][clipboard_path_bytes_max]u8 = undefined,
+    path_lengths: [clipboard_file_count_max]u16 = @splat(0),
+    path_count: u8 = 0,
+    history: ClipboardHistory = .recorded,
+
+    pub fn fill(store: *ClipboardStore, offer: *const ClipboardOffer) void {
+        assert(offer.text.len <= clipboard_text_bytes_max);
+        assert(offer.files.len <= clipboard_file_count_max);
+
+        @memcpy(store.text_bytes[0..offer.text.len], offer.text);
+
+        store.text_length = @intCast(offer.text.len);
+        store.path_count = @intCast(offer.files.len);
+        store.history = offer.history;
+
+        for (offer.files, 0..) |file, index| {
+            assert(file.len > 0);
+            assert(file.len <= clipboard_path_bytes_max);
+
+            @memcpy(store.path_bytes[index][0..file.len], file);
+
+            store.path_lengths[index] = @intCast(file.len);
+        }
+
+        assert(store.has(.text) or store.has(.files));
+    }
+
+    pub fn clear(store: *ClipboardStore) void {
+        store.text_length = 0;
+        store.path_count = 0;
+        store.history = .recorded;
+
+        assert(!store.has(.text));
+        assert(!store.has(.files));
+    }
+
+    pub fn has(store: *const ClipboardStore, format: ClipboardFormat) bool {
+        assert(store.text_length <= clipboard_text_bytes_max);
+        assert(store.path_count <= clipboard_file_count_max);
+
+        return switch (format) {
+            .text => store.text_length > 0,
+            .files => store.path_count > 0,
+        };
+    }
+
+    pub fn text(store: *const ClipboardStore) []const u8 {
+        assert(store.text_length <= clipboard_text_bytes_max);
+
+        return store.text_bytes[0..store.text_length];
+    }
+
+    pub fn path(store: *const ClipboardStore, index: u8) []const u8 {
+        assert(index < store.path_count);
+        assert(store.path_lengths[index] <= clipboard_path_bytes_max);
+
+        return store.path_bytes[index][0..store.path_lengths[index]];
+    }
+};
+
 pub const HookError = error{
     HookDuplicate,
     HookInstallFailed,
@@ -45,8 +165,7 @@ pub const Options = struct {
     mode: Mode = .observe,
     synthesis: bool = true,
     rescue: bool = true,
-    wayland_display: ?[]const u8 = null,
-    xdg_runtime_dir: ?[]const u8 = null,
+    environ: std.process.Environ = .empty,
 
     pub fn is_valid(options: *const Options) bool {
         return options.mode.is_valid();
@@ -61,15 +180,29 @@ pub const ReleaseCallback = struct {
 pub const Tick = *const fn (context: *anyopaque) void;
 pub const TimerId = usize;
 
+pub const clipboard_event_count_max: u8 = 32;
+pub const clipboard_file_count_max: u8 = 16;
+pub const clipboard_path_bytes_max: u16 = 4096;
+pub const clipboard_text_bytes_max: u32 = 64 * 1024;
 pub const sleep_ms_max: u32 = 1000 * 60 * 60;
 pub const timer_interval_ms_max: u32 = 1000 * 60 * 60;
 pub const timer_interval_ms_min: u32 = 1;
 
 const capability_count: u8 = @typeInfo(Capabilities).@"struct".field_names.len;
+const uri_list_bytes_max: u32 = @as(u32, clipboard_file_count_max) *
+    (7 + 3 * @as(u32, clipboard_path_bytes_max) + 2);
+const x11_request_bytes_max: u32 = 65535 * 4;
 
 comptime {
     assert(capability_count == 6);
     assert(@typeInfo(Mode).@"enum".field_names.len == 2);
+    assert(@typeInfo(ClipboardFormat).@"enum".field_names.len == 2);
+    assert(@typeInfo(ClipboardHistory).@"enum".field_names.len == 2);
+    assert(clipboard_file_count_max > 0);
+    assert(clipboard_path_bytes_max > 0);
+    assert(clipboard_text_bytes_max > 0);
+    assert(uri_list_bytes_max < x11_request_bytes_max);
+    assert(clipboard_text_bytes_max < x11_request_bytes_max);
     assert(sleep_ms_max > 0);
     assert(timer_interval_ms_min >= 1);
     assert(timer_interval_ms_max > timer_interval_ms_min);
@@ -234,13 +367,25 @@ fn assert_clipboard(comptime Backend: type, comptime capabilities: Capabilities)
     }
 
     require_decl(Backend, "ClipboardError");
-    require_decl(Backend, "clipboard_text_bytes_max");
+    require_decl(Backend, "clipboard_path_style");
 
-    const Set = Backend.ClipboardError!void;
+    if (@TypeOf(Backend.clipboard_path_style) != ClipboardPathStyle) {
+        @compileError(
+            "nimble backend " ++ @typeName(Backend) ++
+                ".clipboard_path_style must be a ClipboardPathStyle",
+        );
+    }
 
-    require_method(Backend, "clipboard_set", fn (*Backend, []const u8) Set);
+    const Fallible = Backend.ClipboardError!void;
+
+    require_method(
+        Backend,
+        "clipboard_offer",
+        fn (*Backend, *const ClipboardOffer, ?ClipboardObserver) Fallible,
+    );
+
     require_method(Backend, "clipboard_paste", fn (*Backend) bool);
-    require_method(Backend, "clipboard_replace", fn (*Backend, u32, []const u8) Set);
+    require_method(Backend, "clipboard_replace", fn (*Backend, u32, []const u8) Fallible);
 }
 
 fn assert_message(comptime Backend: type, comptime capabilities: Capabilities) void {
@@ -354,8 +499,36 @@ test "options default to the safe mode" {
     try testing.expectEqual(Mode.observe, options.mode);
     try testing.expect(options.synthesis);
     try testing.expect(options.rescue);
-    try testing.expect(options.wayland_display == null);
-    try testing.expect(options.xdg_runtime_dir == null);
+    try testing.expect(options.environ.block.isEmpty());
+}
+
+test "a clipboard store copies an offer and answers for each format" {
+    const store = try testing.allocator.create(ClipboardStore);
+    defer testing.allocator.destroy(store);
+
+    store.* = .{};
+
+    const files = [_][]const u8{ "/tmp/one.png", "/tmp/two.webp" };
+
+    store.fill(&.{ .text = "prompt", .files = &files, .history = .excluded });
+
+    try testing.expectEqualStrings("prompt", store.text());
+    try testing.expectEqualStrings("/tmp/two.webp", store.path(1));
+    try testing.expectEqual(@as(u8, 2), store.path_count);
+    try testing.expectEqual(ClipboardHistory.excluded, store.history);
+    try testing.expect(store.has(.text));
+    try testing.expect(store.has(.files));
+
+    store.fill(&.{ .files = files[0..1] });
+
+    try testing.expect(!store.has(.text));
+    try testing.expectEqualStrings("/tmp/one.png", store.path(0));
+    try testing.expectEqual(ClipboardHistory.recorded, store.history);
+
+    store.clear();
+
+    try testing.expect(!store.has(.text));
+    try testing.expect(!store.has(.files));
 }
 
 test "options carry an explicit grab request" {

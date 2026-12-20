@@ -1,6 +1,7 @@
 const std = @import("std");
 
 const chord_registry = @import("../registry.zig").chord;
+const command_registry = @import("../registry.zig").command;
 const filter_module = @import("../filter.zig");
 const key_event = @import("../event.zig").key;
 const key_registry = @import("../registry.zig").key;
@@ -20,8 +21,10 @@ const assert = std.debug.assert;
 const CapacityError = keyboard_module.CapacityError;
 const Key = key_event.Key;
 const Keycode = keycode.Keycode;
+const Milliseconds = u32;
 const RequestError = keyboard_module.RequestError;
 const Response = response.Response;
+const Text = []const u8;
 const WindowFilter = filter_module.WindowFilter;
 
 pub const macro_step_count_max: u32 = 64;
@@ -72,6 +75,8 @@ pub fn BindBuilderType(comptime HookType: type) type {
             owner: *Owner,
             comptime callback: fn (*Owner, *const Key) Response,
         ) (CapacityError || RequestError)!HookType.Binding {
+            assert(instance.filter.is_valid());
+
             const wrapper = struct {
                 fn invoke(pointer: *anyopaque, key: *const Key) Response {
                     const typed: *Owner = @ptrCast(@alignCast(pointer));
@@ -87,18 +92,25 @@ pub fn BindBuilderType(comptime HookType: type) type {
         }
 
         pub fn once(instance: Instance) OneshotChainType(HookType) {
+            assert(instance.filter.is_valid());
+
             comptime keyboard_module.require(HookType, "oneshot_registry", "oneshot_count_max");
 
             return .{ .bind = instance };
         }
 
-        pub fn repeat(instance: Instance, interval_ms: u32) RepeatChainType(HookType) {
+        pub fn repeat(instance: Instance, interval_ms: Milliseconds) RepeatChainType(HookType) {
+            assert(instance.filter.is_valid());
+
             comptime keyboard_module.require(HookType, "repeat_registry", "repeat_count_max");
 
             return .{ .bind = instance, .interval_ms = interval_ms };
         }
 
         pub fn toggle(instance: Instance, comptime pattern: []const u8) ToggleChainType(HookType) {
+            assert(instance.filter.is_valid());
+            comptime assert(pattern.len > 0);
+
             comptime keyboard_module.require(HookType, "toggle_registry", "toggle_count_max");
 
             const parsed = comptime pattern_module.parse(pattern);
@@ -140,6 +152,8 @@ pub fn OneshotChainType(comptime HookType: type) type {
             owner: *Owner,
             comptime callback: fn (*Owner, *const Key) Response,
         ) (CapacityError || RequestError)!HookType.Oneshot {
+            assert(instance.bind.filter.is_valid());
+
             const wrapper = struct {
                 fn invoke(pointer: *anyopaque, key: *const Key) Response {
                     const typed: *Owner = @ptrCast(@alignCast(pointer));
@@ -168,7 +182,7 @@ pub fn RepeatChainType(comptime HookType: type) type {
         interval_ms: u32,
         delay_ms_initial: u32 = 0,
 
-        pub fn delay_initial(instance: Instance, delay_ms: u32) Instance {
+        pub fn delay_initial(instance: Instance, delay_ms: Milliseconds) Instance {
             var result = instance;
 
             result.delay_ms_initial = delay_ms;
@@ -182,8 +196,12 @@ pub fn RepeatChainType(comptime HookType: type) type {
             owner: *Owner,
             comptime callback: fn (*Owner, u32) void,
         ) (CapacityError || RequestError)!HookType.Repeat {
+            assert(instance.bind.filter.is_valid());
+
             const wrapper = struct {
                 fn invoke(pointer: *anyopaque, count: u32) void {
+                    assert(count < repeat_registry.count_max);
+
                     const typed: *Owner = @ptrCast(@alignCast(pointer));
 
                     callback(typed, count);
@@ -221,6 +239,8 @@ pub fn ToggleChainType(comptime HookType: type) type {
             owner: *Owner,
             comptime callback: fn (*Owner, *const Key) Response,
         ) (CapacityError || RequestError)!HookType.Toggle {
+            assert(instance.bind.filter.is_valid());
+
             const wrapper = struct {
                 fn invoke(pointer: *anyopaque, key: *const Key) Response {
                     const typed: *Owner = @ptrCast(@alignCast(pointer));
@@ -282,6 +302,9 @@ pub fn GroupBuilderType(comptime HookType: type) type {
         }
 
         pub fn bind(instance: Instance, comptime pattern: []const u8) BindBuilderType(HookType) {
+            assert(instance.filter.is_valid());
+            comptime assert(pattern.len > 0);
+
             const parsed = comptime pattern_module.parse(pattern);
 
             return .{
@@ -304,7 +327,7 @@ pub fn ChordBuilderType(comptime HookType: type) type {
         timeout_ms: u32 = chord_registry.timeout_default_ms,
         filter: WindowFilter = .{},
 
-        pub fn timeout(instance: Instance, timeout_ms: u32) Instance {
+        pub fn timeout(instance: Instance, timeout_ms: Milliseconds) Instance {
             var result = instance;
 
             result.timeout_ms = timeout_ms;
@@ -328,6 +351,8 @@ pub fn ChordBuilderType(comptime HookType: type) type {
             owner: *Owner,
             comptime callback: fn (*Owner) Response,
         ) (CapacityError || RequestError)!HookType.Chord {
+            assert(instance.filter.is_valid());
+
             const wrapper = struct {
                 fn invoke(pointer: *anyopaque) Response {
                     const typed: *Owner = @ptrCast(@alignCast(pointer));
@@ -362,9 +387,12 @@ pub fn CommandBuilderType(comptime HookType: type) type {
             owner: *Owner,
             comptime callback: fn (*Owner, []const u8, []const u8) Response,
         ) (CapacityError || RequestError)!HookType.Command {
+            if (!command_registry.name_is_valid(instance.name)) return error.NameInvalid;
+
             const wrapper = struct {
                 fn invoke(pointer: *anyopaque, name: []const u8, args: []const u8) Response {
                     assert(name.len > 0);
+                    assert(args.len <= command_registry.buffer_max);
 
                     const typed: *Owner = @ptrCast(@alignCast(pointer));
                     return callback(typed, name, args);
@@ -404,7 +432,7 @@ pub fn MacroBuilderType(comptime HookType: type) type {
             return instance.push(.{ .text = value });
         }
 
-        pub fn line(instance: Instance, value: []const u8) Instance {
+        pub fn line(instance: Instance, value: Text) Instance {
             assert(instance.step_count < macro_step_count_max);
 
             return instance.push(.{ .line = value });
@@ -412,6 +440,7 @@ pub fn MacroBuilderType(comptime HookType: type) type {
 
         pub fn key(instance: Instance, comptime pattern: []const u8) Instance {
             assert(instance.step_count < macro_step_count_max);
+            comptime assert(pattern.len > 0);
 
             const parsed = comptime pattern_module.parse(pattern);
 
@@ -422,11 +451,14 @@ pub fn MacroBuilderType(comptime HookType: type) type {
 
         pub fn delay(instance: Instance, delay_ms: u32) Instance {
             assert(instance.step_count < macro_step_count_max);
+            assert(delay_ms <= macro_registry.delay_ms_max);
 
             return instance.push(.{ .delay_ms = delay_ms });
         }
 
         pub fn bind(instance: Instance, comptime pattern: []const u8) Instance {
+            comptime assert(pattern.len > 0);
+
             comptime keyboard_module.require(HookType, "registry", "binding_count_max");
 
             const parsed = comptime pattern_module.parse(pattern);
@@ -543,6 +575,8 @@ pub fn SequenceBuilderType(comptime HookType: type) type {
             owner: *Owner,
             comptime callback: fn (*Owner) void,
         ) (CapacityError || RequestError)!HookType.Sequence {
+            assert(instance.filter.is_valid());
+
             const wrapper = struct {
                 fn invoke(pointer: *anyopaque) void {
                     const typed: *Owner = @ptrCast(@alignCast(pointer));
@@ -587,6 +621,10 @@ pub fn TimerBuilderType(comptime HookType: type) type {
             owner: *Owner,
             comptime callback: fn (*Owner) void,
         ) (CapacityError || RequestError)!HookType.Timer {
+            if (!timer_registry.interval_is_valid(instance.interval_ms)) {
+                return error.IntervalInvalid;
+            }
+
             const wrapper = struct {
                 fn invoke(pointer: *anyopaque) void {
                     const typed: *Owner = @ptrCast(@alignCast(pointer));

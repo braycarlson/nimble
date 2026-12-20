@@ -6,6 +6,7 @@ const modifier = @import("../../modifier.zig");
 const assert = std.debug.assert;
 
 const Keycode = keycode.Keycode;
+const Text = []const u8;
 
 pub const Kind = enum(u8) {
     key_down,
@@ -20,7 +21,7 @@ pub const Kind = enum(u8) {
     text_send,
     message_key,
     message_char,
-    clipboard_set,
+    clipboard_offer,
 };
 
 pub const Entry = struct {
@@ -73,7 +74,7 @@ pub fn RecordType(comptime capacity: u16) type {
             assert(record.count <= capacity);
         }
 
-        pub fn push_text(record: *Record, kind: Kind, text: []const u8) void {
+        pub fn push_text(record: *Record, kind: Kind, text: Text) void {
             var entry = Entry{ .kind = kind };
             const length = @min(text.len, text_bytes_max);
 

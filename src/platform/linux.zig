@@ -1,6 +1,7 @@
 const std = @import("std");
 
 const Clipboard = @import("linux/clipboard.zig");
+const Display = @import("linux/display.zig");
 const Hotplug = @import("linux/hotplug.zig");
 const interface = @import("interface.zig");
 const Keyboard = @import("linux/keyboard.zig");
@@ -37,6 +38,7 @@ const Tick = interface.Tick;
 const TimerId = interface.TimerId;
 
 clipboard: Clipboard,
+display: Display,
 hotplug: Hotplug,
 keyboard: Keyboard,
 loop: Loop,
@@ -67,7 +69,7 @@ pub const capabilities = interface.Capabilities{
     .window_targeted_input = false,
 };
 
-pub const clipboard_text_bytes_max: u32 = Clipboard.text_bytes_max;
+pub const clipboard_path_style: interface.ClipboardPathStyle = .posix;
 pub const scroll_clicks_max: u32 = simulate_mouse.scroll_clicks_max;
 pub const text_bytes_max: u32 = simulate_text.text_max;
 
@@ -98,11 +100,12 @@ pub fn init(backend: *Linux, options: Options) Error!void {
 
 pub fn wire(backend: *Linux) void {
     backend.* = .{
-        .clipboard = .{},
+        .clipboard = .{ .display = &backend.display },
+        .display = .{},
         .hotplug = .{},
         .keyboard = .{},
         .loop = .{ .peers = undefined },
-        .monitor = .{},
+        .monitor = .{ .display = &backend.display },
         .mouse = .{},
         .rescue = .{},
         .runtime = .{ .peers = undefined },
@@ -112,8 +115,10 @@ pub fn wire(backend: *Linux) void {
     };
 
     backend.loop.peers = .{
+        .clipboard = &backend.clipboard,
         .hotplug = &backend.hotplug,
         .keyboard = &backend.keyboard,
+        .monitor = &backend.monitor,
         .mouse = &backend.mouse,
         .rescue = &backend.rescue,
         .runtime = &backend.runtime,
@@ -122,6 +127,7 @@ pub fn wire(backend: *Linux) void {
 
     backend.runtime.peers = .{
         .clipboard = &backend.clipboard,
+        .display = &backend.display,
         .hotplug = &backend.hotplug,
         .monitor = &backend.monitor,
         .rescue = &backend.rescue,
@@ -132,6 +138,8 @@ pub fn wire(backend: *Linux) void {
 
     assert(!backend.runtime.is_open());
     assert(!backend.keyboard.is_installed());
+    assert(backend.clipboard.display == &backend.display);
+    assert(backend.monitor.display == &backend.display);
 }
 
 pub fn deinit(backend: *Linux) void {
@@ -259,9 +267,9 @@ pub fn mouse_button_up(backend: *Linux, button: Button) bool {
 }
 
 pub fn mouse_move_to(backend: *Linux, position: Position) bool {
-    const out = &backend.runtime.session.mouse_out;
+    const tablet = &backend.runtime.session.tablet_out;
 
-    return simulate_mouse.move_to(out, &backend.monitor, position);
+    return simulate_mouse.move_to(tablet, &backend.monitor, position);
 }
 
 pub fn mouse_move_relative(backend: *Linux, offset: Position) bool {
@@ -342,11 +350,15 @@ pub fn monitor_enumerate(backend: *Linux, list: *MonitorList) void {
     backend.monitor.enumerate(list);
 }
 
-pub fn clipboard_set(backend: *Linux, text: []const u8) ClipboardError!void {
-    assert(text.len >= 1);
-    assert(text.len <= clipboard_text_bytes_max);
+pub fn clipboard_offer(
+    backend: *Linux,
+    content: *const interface.ClipboardOffer,
+    observer: ?interface.ClipboardObserver,
+) ClipboardError!void {
+    assert(content.text.len <= interface.clipboard_text_bytes_max);
+    assert(content.files.len <= interface.clipboard_file_count_max);
 
-    return backend.clipboard.set(text);
+    return backend.clipboard.offer(content, observer);
 }
 
 pub fn clipboard_paste(backend: *Linux) bool {

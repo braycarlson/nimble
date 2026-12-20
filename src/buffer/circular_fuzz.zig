@@ -80,6 +80,7 @@ fn apply(
     model: *ModelType(capacity),
     operation: Operation,
 ) void {
+    comptime assert(capacity >= circular.capacity_min);
     assert(buffer.is_valid());
 
     switch (operation) {
@@ -139,6 +140,7 @@ fn check_match(
     pattern: []const u8,
 ) void {
     assert(buffer.is_valid());
+    assert(pattern.len <= capacity + 1);
 
     const expected = to_match(model.match(pattern));
     const actual = to_match(buffer.match(pattern));
@@ -156,6 +158,7 @@ fn verify(
     buffer: *const CircularBufferType(capacity),
     model: *const ModelType(capacity),
 ) void {
+    comptime assert(capacity <= circular.capacity_max);
     assert(buffer.is_valid());
     assert(buffer.length() == model.length());
     assert(buffer.is_empty() == (model.length() == 0));
@@ -274,8 +277,8 @@ fn ModelType(comptime capacity: u32) type {
         pub fn match(instance: *const Instance, pattern: []const u8) circular.Error!bool {
             assert(instance.len <= capacity);
 
-            if (pattern.len == 0) return circular.Error.EmptyPattern;
-            if (pattern.len > capacity) return circular.Error.PatternTooLarge;
+            if (pattern.len == 0) return error.EmptyPattern;
+            if (pattern.len > capacity) return error.PatternTooLarge;
             if (instance.len < pattern.len) return false;
 
             const size: u32 = @intCast(pattern.len);

@@ -34,6 +34,8 @@ const timer_registry = @import("registry.zig").timer;
 const toggle_registry = @import("registry.zig").toggle;
 const window_filter = @import("filter.zig").window;
 
+const assert = std.debug.assert;
+
 const capabilities = platform.Native.capabilities;
 
 const clipboard_errors = if (capabilities.clipboard) clipboard_module else NoErrors;
@@ -104,6 +106,10 @@ else
 
 pub const clipboard = if (capabilities.clipboard) struct {
     pub const CapacityError = clipboard_module.CapacityError;
+    pub const Event = clipboard_module.Event;
+    pub const Format = clipboard_module.Format;
+    pub const History = clipboard_module.History;
+    pub const Offer = clipboard_module.Offer;
     pub const PlatformError = clipboard_module.PlatformError;
     pub const RequestError = clipboard_module.RequestError;
 } else unavailable("clipboard", "clipboard");
@@ -142,8 +148,18 @@ pub const limits = struct {
     pub const chord_timeout_ms_default = chord_registry.timeout_default_ms;
     pub const chord_timeout_ms_max = chord_registry.timeout_ms_max;
     pub const chord_timeout_ms_min = chord_registry.timeout_ms_min;
+    pub const clipboard_file_count_max = if (capabilities.clipboard)
+        clipboard_module.file_count_max
+    else
+        0;
+
+    pub const clipboard_path_bytes_max = if (capabilities.clipboard)
+        clipboard_module.path_bytes_max
+    else
+        0;
+
     pub const clipboard_text_bytes_max = if (capabilities.clipboard)
-        platform.Native.clipboard_text_bytes_max
+        clipboard_module.text_bytes_max
     else
         0;
 
@@ -183,6 +199,9 @@ pub const limits = struct {
 };
 
 fn unavailable(comptime feature: []const u8, comptime capability: []const u8) noreturn {
+    comptime assert(feature.len > 0);
+    comptime assert(@hasField(platform.Capabilities, capability));
+
     @compileError("nimble: " ++ feature ++ " requires the " ++ capability ++
         " capability, which this backend does not provide");
 }

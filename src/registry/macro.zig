@@ -17,7 +17,7 @@ pub const name_max: u8 = 32;
 pub const text_buffer_max: u16 = 1024;
 pub const text_step_bytes_max: u16 = 255;
 const delay_default_ms: u32 = 10;
-const delay_ms_max: u32 = 10000;
+pub const delay_ms_max: u32 = 10000;
 const repeat_max: u32 = 10000;
 const scroll_amount_max: i32 = 1000;
 

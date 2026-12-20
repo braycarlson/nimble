@@ -1,4 +1,5 @@
 extend_select = ["TS022", "TS026"]
+parameter_exempt_types = ["Byte", "Descriptor", "EventCode", "EventKind", "EventValue", "KeyboardCapacity", "Keys", "Milliseconds", "Modifier", "modifier.Set", "MouseCapacity", "Platform.WindowHandle", "Position", "RemoteId", "SocketPath", "std.process.Init", "TableCount", "Target", "TestFilters", "Text", "win32.DWORD", "?win32.HMONITOR", "win32.INT", "win32.LONG", "win32.LPARAM", "win32.ULONG_PTR", "win32.WPARAM"]
 
 [extend-per-file-ignores]
 "src/platform/linux.zig" = ["TS005"]

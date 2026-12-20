@@ -5,6 +5,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 workspace="$(cd "$here/../../.." && pwd)"
 bin_dir="$HOME/.local/bin"
 unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+autostart_dir="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
 services=(nimbled.service locker.service mute.service deafen.service phantom.service)
 binaries=(nimble/nimbled locker/locker mute/mute mute/deafen phantom/phantom)
 
@@ -41,6 +42,19 @@ systemctl --user daemon-reload
 echo "Enabling services (they will start with graphical-session.target)"
 systemctl --user enable "${services[@]}"
 
+echo "Installing $autostart_dir/nimble.desktop for sessions without graphical-session.target"
+mkdir -p "$autostart_dir"
+
+cat > "$autostart_dir/nimble.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=nimble
+Comment=Start the nimble user services on desktops that never reach graphical-session.target
+Exec=sh -c "systemctl --user import-environment DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP; systemctl --user start ${services[*]}"
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+EOF
+
 echo
 echo "Verifying the daemon can reach /dev/uinput"
 
@@ -59,3 +73,4 @@ echo "  systemctl --user start ${services[*]}"
 echo "Status:      systemctl --user status nimbled.service"
 echo "Logs:        journalctl --user -u nimbled.service -f"
 echo "Disable all: systemctl --user disable --now ${services[*]}"
+echo "             rm $autostart_dir/nimble.desktop"

@@ -8,6 +8,7 @@ const win32 = @import("../win32.zig");
 const assert = std.debug.assert;
 
 const Keycode = keycode.Keycode;
+const Text = []const u8;
 
 pub const text_max: u32 = 4096;
 const delay_ms_max: u32 = 1000;
@@ -44,12 +45,12 @@ fn send_codepoints(loop: *const Loop, text: []const u8, delay_ms: u32) Error!u32
 
     assert(delay_ms <= delay_ms_max);
 
-    if (text.len == 0) {
-        return 0;
-    }
-
     if (text.len > text_max) {
         return Error.TextTooLong;
+    }
+
+    if (text.len == 0) {
+        return 0;
     }
 
     const view = std.unicode.Utf8View.init(text) catch return Error.TextInvalid;
@@ -92,11 +93,11 @@ fn send_codepoints(loop: *const Loop, text: []const u8, delay_ms: u32) Error!u32
     return sent;
 }
 
-pub fn send(loop: *const Loop, text: []const u8) Error!u32 {
+pub fn send(loop: *const Loop, text: Text) Error!u32 {
     return send_codepoints(loop, text, 0);
 }
 
-pub fn send_with_delay(loop: *const Loop, text: []const u8, delay_ms: u32) Error!u32 {
+pub fn send_with_delay(loop: *const Loop, text: Text, delay_ms: u32) Error!u32 {
     if (delay_ms > delay_ms_max) {
         return Error.DelayInvalid;
     }

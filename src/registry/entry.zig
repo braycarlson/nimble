@@ -1,5 +1,7 @@
 const std = @import("std");
 
+const assert = std.debug.assert;
+
 pub fn BaseEntryType(comptime Callback: type) type {
     return struct {
         const Instance = @This();
@@ -82,8 +84,9 @@ pub fn FilteredEntryType(comptime Callback: type, comptime FilterType: type) typ
             if (!@hasDecl(FilterType, "matches")) return true;
             if (!instance.filter.is_active()) return true;
 
-            const window = backend orelse unreachable;
-            return instance.filter.matches(Platform, window);
+            assert(backend != null);
+
+            return instance.filter.matches(Platform, backend.?);
         }
     };
 }
@@ -202,8 +205,9 @@ pub fn BindingFilteredEntryType(comptime Callback: type, comptime FilterType: ty
             if (!@hasDecl(FilterType, "matches")) return true;
             if (!instance.filter.is_active()) return true;
 
-            const window = backend orelse unreachable;
-            return instance.filter.matches(Platform, window);
+            assert(backend != null);
+
+            return instance.filter.matches(Platform, backend.?);
         }
     };
 }
@@ -275,8 +279,9 @@ pub fn DualBindingFilteredEntryType(comptime Callback: type, comptime FilterType
             if (!@hasDecl(FilterType, "matches")) return true;
             if (!instance.filter.is_active()) return true;
 
-            const window = backend orelse unreachable;
-            return instance.filter.matches(Platform, window);
+            assert(backend != null);
+
+            return instance.filter.matches(Platform, backend.?);
         }
     };
 }

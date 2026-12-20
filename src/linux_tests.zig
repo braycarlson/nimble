@@ -1,7 +1,9 @@
 test {
     _ = @import("platform/linux.zig");
     _ = @import("platform/linux/clipboard.zig");
+    _ = @import("platform/linux/copy.zig");
     _ = @import("platform/linux/device.zig");
+    _ = @import("platform/linux/display.zig");
     _ = @import("platform/linux/evdev.zig");
     _ = @import("platform/linux/frame.zig");
     _ = @import("platform/linux/hotplug.zig");
@@ -21,12 +23,20 @@ test {
     _ = @import("platform/linux/sync.zig");
     _ = @import("platform/linux/time.zig");
     _ = @import("platform/linux/timer.zig");
+    _ = @import("platform/linux/touchpad.zig");
     _ = @import("platform/linux/uinput.zig");
+    _ = @import("platform/linux/uri.zig");
     _ = @import("platform/linux/wayland/client.zig");
     _ = @import("platform/linux/wayland/data_control.zig");
     _ = @import("platform/linux/wayland/fd.zig");
     _ = @import("platform/linux/wayland/output.zig");
     _ = @import("platform/linux/wayland/wire.zig");
+    _ = @import("platform/linux/x11.zig");
+    _ = @import("platform/linux/x11/authority.zig");
+    _ = @import("platform/linux/x11/connection.zig");
+    _ = @import("platform/linux/x11/randr.zig");
+    _ = @import("platform/linux/x11/selection.zig");
+    _ = @import("platform/linux/x11/wire.zig");
 }
 
 const std = @import("std");

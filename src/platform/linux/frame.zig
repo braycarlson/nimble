@@ -1,5 +1,6 @@
 const std = @import("std");
 
+const device = @import("device.zig");
 const evdev = @import("evdev.zig");
 const mouse_event = @import("../../event.zig").mouse;
 
@@ -38,6 +39,9 @@ pub const Axes = struct {
                 axes.wheel.steps_horizontal += raw.value;
                 axes.has_wheel = true;
             },
+            evdev.REL_WHEEL_HI_RES, evdev.REL_HWHEEL_HI_RES => {
+                axes.has_wheel = true;
+            },
             else => {},
         }
     }
@@ -47,7 +51,11 @@ pub const Axes = struct {
     }
 
     pub fn is_wheel_axis(code: u16) bool {
-        return code == evdev.REL_WHEEL or code == evdev.REL_HWHEEL;
+        return switch (code) {
+            evdev.REL_WHEEL, evdev.REL_HWHEEL => true,
+            evdev.REL_WHEEL_HI_RES, evdev.REL_HWHEEL_HI_RES => true,
+            else => false,
+        };
     }
 
     pub fn motion_event(axes: *const Axes, stamp: Stamp) ?MouseEvent {
@@ -71,7 +79,26 @@ pub const Axes = struct {
     }
 };
 
+pub fn position_of(axis: *const device.Axis, low: i32, high: i32) i32 {
+    assert(axis.is_valid());
+    assert(low < high);
+
+    const value = std.math.clamp(axis.value, axis.minimum, axis.maximum);
+    const range: i64 = @as(i64, axis.maximum) - axis.minimum + 1;
+    const offset: i64 = @as(i64, value) - axis.minimum;
+    const span: i64 = @as(i64, high) - low;
+    const result = @as(i64, low) + @divFloor(offset * span, range);
+
+    assert(result >= low);
+    assert(result < high);
+
+    return @intCast(result);
+}
+
 fn relative(code: u16, value: i32) evdev.Event {
+    assert(code <= evdev.REL_MAX);
+    assert(value != 0);
+
     return evdev.Event{
         .time = .{ .sec = 0, .usec = 0 },
         .type = evdev.EV_REL,
@@ -121,6 +148,26 @@ test "wheel axes coalesce into one signed neutral event per direction" {
     try testing.expectEqual(MouseEvent.Kind.wheel, event.kind);
     try testing.expectEqual(@as(i32, 2), event.payload.wheel.steps_vertical);
     try testing.expectEqual(@as(i32, -1), event.payload.wheel.steps_horizontal);
+}
+
+test "a high resolution partial notch is a wheel event of no whole step" {
+    var axes = Axes{};
+
+    axes.add(&relative(evdev.REL_WHEEL_HI_RES, 30));
+
+    const partial = axes.wheel_event(.{}) orelse return error.MissingWheel;
+
+    try testing.expectEqual(@as(i32, 0), partial.payload.wheel.steps_vertical);
+    try testing.expect(Axes.is_wheel_axis(evdev.REL_WHEEL_HI_RES));
+    try testing.expect(Axes.is_wheel_axis(evdev.REL_HWHEEL_HI_RES));
+    try testing.expect(!Axes.is_motion_axis(evdev.REL_WHEEL_HI_RES));
+
+    axes.add(&relative(evdev.REL_WHEEL_HI_RES, 90));
+    axes.add(&relative(evdev.REL_WHEEL, 1));
+
+    const notch = axes.wheel_event(.{}) orelse return error.MissingWheel;
+
+    try testing.expectEqual(@as(i32, 1), notch.payload.wheel.steps_vertical);
 }
 
 test "a scroll down carries a negative step, matching the Windows detent sign" {
@@ -176,4 +223,31 @@ test "axis classification splits motion from wheel" {
     try testing.expect(Axes.is_wheel_axis(evdev.REL_WHEEL));
     try testing.expect(Axes.is_wheel_axis(evdev.REL_HWHEEL));
     try testing.expect(!Axes.is_wheel_axis(evdev.REL_X));
+}
+
+fn libinput_transform(value: i64, range: i64, span: i64) i64 {
+    assert(range > 0);
+
+    return @divFloor(value * span, range);
+}
+
+test position_of {
+    const spans = [_]i32{ 1, 800, 1280, 1920, 3840 };
+
+    for (spans) |span| {
+        var value: i32 = 0;
+
+        while (value <= 32767) : (value += 7) {
+            const axis = device.Axis{ .minimum = 0, .maximum = 32767, .value = value };
+            const expected = 100 + libinput_transform(value, 32768, span);
+
+            try testing.expectEqual(expected, position_of(&axis, 100, 100 + span));
+        }
+    }
+
+    const below = device.Axis{ .minimum = 10, .maximum = 20, .value = -5 };
+    const above = device.Axis{ .minimum = 10, .maximum = 20, .value = 99 };
+
+    try testing.expectEqual(@as(i32, 0), position_of(&below, 0, 1000));
+    try testing.expectEqual(@as(i32, 909), position_of(&above, 0, 1000));
 }

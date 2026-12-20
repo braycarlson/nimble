@@ -1,5 +1,7 @@
 const std = @import("std");
 const nimble = @import("nimble");
+
+const assert = std.debug.assert;
 const Keyboard = nimble.KeyboardType(.{ .binding_count_max = 32, .middleware_count_max = 3 });
 const Key = nimble.Key;
 const Response = nimble.Response;
@@ -10,6 +12,8 @@ const BlockList = nimble.middleware.BlockListType(8);
 const Remap = nimble.middleware.RemapType(8);
 
 fn report(label: []const u8, err: anyerror) void {
+    assert(label.len > 0);
+
     std.debug.print("{s} failed: {s}\n", .{ label, @errorName(err) });
 }
 

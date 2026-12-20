@@ -14,7 +14,7 @@ const Key = key_event.Key;
 const Response = response_module.Response;
 
 pub const name_max: u32 = 32;
-const buffer_max: u32 = 128;
+pub const buffer_max: u32 = 128;
 pub const capacity_max: u32 = 128;
 pub const CapacityError = error{CommandsExhausted};
 
@@ -119,16 +119,7 @@ pub fn CommandRegistryType(comptime capacity: u8) type {
             callback: Callback,
             context: *anyopaque,
         ) (CapacityError || RequestError)!u32 {
-            if (name.len == 0) return error.NameInvalid;
-            if (name.len > name_max) return error.NameInvalid;
-
-            for (name) |c| {
-                if (c == '_') continue;
-
-                if (!std.ascii.isAlphanumeric(c)) {
-                    return error.NameInvalid;
-                }
-            }
+            if (!name_is_valid(name)) return error.NameInvalid;
 
             instance.mutex.lock();
             defer instance.mutex.unlock();
@@ -409,6 +400,21 @@ pub fn CommandRegistryType(comptime capacity: u8) type {
             assert(instance.count == 0);
         }
     };
+}
+
+pub fn name_is_valid(name: []const u8) bool {
+    if (name.len == 0) return false;
+    if (name.len > name_max) return false;
+
+    for (name) |c| {
+        if (c == '_') continue;
+
+        if (!std.ascii.isAlphanumeric(c)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 const TestContext = struct {

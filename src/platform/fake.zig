@@ -62,7 +62,7 @@ pub const capabilities = interface.Capabilities{
     .window_targeted_input = true,
 };
 
-pub const clipboard_text_bytes_max: u32 = Clipboard.text_bytes_max;
+pub const clipboard_path_style: interface.ClipboardPathStyle = .posix;
 pub const scroll_clicks_max: u32 = 32;
 pub const text_bytes_max: u32 = 256;
 
@@ -301,7 +301,7 @@ pub fn mouse_move_to(fake: *Fake, position: Position) bool {
 pub fn mouse_move_relative(fake: *Fake, offset: Position) bool {
     const current = fake.monitor.get_cursor_position();
 
-    return fake.mouse_move_to(.{ .x = current.x + offset.x, .y = current.y + offset.y });
+    return fake.mouse_move_to(.{ .x = current.x +| offset.x, .y = current.y +| offset.y });
 }
 
 pub fn mouse_get_position(fake: *Fake) Position {
@@ -430,12 +430,19 @@ pub fn monitor_enumerate(fake: *Fake, list: *MonitorList) void {
     Monitor.enumerate(list);
 }
 
-pub fn clipboard_set(fake: *Fake, text: []const u8) ClipboardError!void {
-    assert(text.len >= 1);
+pub fn clipboard_offer(
+    fake: *Fake,
+    content: *const interface.ClipboardOffer,
+    observer: ?interface.ClipboardObserver,
+) ClipboardError!void {
+    assert(content.text.len <= interface.clipboard_text_bytes_max);
+    assert(content.text.len > 0 or content.files.len > 0);
 
-    try fake.clipboard.set(text);
+    fake.clipboard.offer(content, observer);
 
-    fake.record.push_text(.clipboard_set, text);
+    const recorded = if (content.text.len > 0) content.text else content.files[0];
+
+    fake.record.push_text(.clipboard_offer, recorded);
 }
 
 pub fn clipboard_paste(fake: *Fake) bool {
@@ -458,7 +465,7 @@ pub fn clipboard_replace(fake: *Fake, select_count: u32, text: []const u8) Clipb
 
     if (!fake.key_up(.shift_left)) return error.SendFailed;
 
-    try fake.clipboard_set(text);
+    try fake.clipboard_offer(&.{ .text = text }, null);
 
     if (!fake.clipboard_paste()) {
         return error.SendFailed;
@@ -484,6 +491,7 @@ pub fn message_send_key_press(fake: *Fake, handle: WindowHandle, code: Keycode) 
 
 pub fn message_send_char(fake: *Fake, handle: WindowHandle, character: u16) bool {
     assert(handle != Window.handle_none);
+    assert(character != '\n');
 
     fake.record.push(.{ .kind = .message_char, .amount = character });
 
@@ -526,14 +534,17 @@ test "text longer than the record keeps is stored whole and recorded as a prefix
     try fake.init(.{});
     defer fake.deinit();
 
-    const lengths = [_]u16{ record_module.text_bytes_max + 1, Clipboard.text_bytes_max };
+    const capacity = interface.clipboard_text_bytes_max;
+    const lengths = [_]u32{ record_module.text_bytes_max + 1, capacity };
+
+    const text = try testing.allocator.alloc(u8, capacity);
+    defer testing.allocator.free(text);
+
+    @memset(text, 'n');
 
     for (lengths) |text_length| {
-        var text: [Clipboard.text_bytes_max]u8 = @splat('n');
-        var buffer: [Clipboard.text_bytes_max]u8 = undefined;
-
-        try fake.clipboard_set(text[0..text_length]);
-        try testing.expectEqual(@as(usize, text_length), (try fake.clipboard.get(&buffer)).len);
+        try fake.clipboard_offer(&.{ .text = text[0..text_length] }, null);
+        try testing.expectEqual(@as(usize, text_length), fake.clipboard.store.text().len);
 
         const entry = fake.record.last() orelse return error.MissingEntry;
 
@@ -554,6 +565,21 @@ test "replacing selects the old text before pasting the new" {
 
     try testing.expectEqual(@as(u16, 3), fake.record.count_of(.key_press));
     try testing.expectError(error.CountInvalid, refused);
+}
+
+test "a relative move past the edge of the plane saturates the cursor" {
+    const fake = try testing.allocator.create(Fake);
+    defer testing.allocator.destroy(fake);
+
+    try fake.init(.{});
+    defer fake.deinit();
+
+    const corner: Position = .{ .x = std.math.maxInt(i32), .y = std.math.minInt(i32) };
+
+    fake.monitor.set_cursor_position(.{ .x = corner.x - 1, .y = corner.y + 1 });
+
+    try testing.expect(fake.mouse_move_relative(.{ .x = 10, .y = -10 }));
+    try testing.expect(fake.mouse_get_position().eql(corner));
 }
 
 test "every Fake declaration compiles" {

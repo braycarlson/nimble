@@ -12,9 +12,9 @@ pub const ParsedPattern = struct {
 };
 
 pub fn parse(comptime pattern: []const u8) ParsedPattern {
-    comptime {
-        assert(pattern.len != 0);
+    comptime assert(pattern.len != 0);
 
+    comptime {
         var mods = modifier.Set.Args{};
         var start: u32 = 0;
         var key_value: Keycode = .silent;

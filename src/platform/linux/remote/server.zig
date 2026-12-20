@@ -15,6 +15,7 @@ const posix = std.posix;
 const Button = mouse_event.MouseEvent.Button;
 const Key = key_event.Key;
 const Pattern = remote.Pattern;
+const RemoteId = u32;
 const Response = response_module.Response;
 
 const client_count_max: u8 = 8;
@@ -470,7 +471,7 @@ pub fn ServerType(comptime Keyboard: type, comptime Mouse: type) type {
             server.send(index, .hello_ok, protocol.Hello, &reply);
         }
 
-        fn allocate_binding(server: *Server, index: u8, remote_id: u32) ?u16 {
+        fn allocate_binding(server: *Server, index: u8, remote_id: RemoteId) ?u16 {
             assert(index < client_count_max);
             assert(server.clients[index].is_connected());
 
@@ -539,13 +540,9 @@ pub fn ServerType(comptime Keyboard: type, comptime Mouse: type) type {
 
             var keys: [remote.chord_keys_max]Keycode = undefined;
 
-            const count = server.decode_keys(
-                index,
-                request.id,
-                request.keys[0..],
-                request.count,
-                &keys,
-            ) orelse return;
+            const count = decode_keys(request.keys[0..], request.count, &keys) orelse {
+                return server.reject(index, request.id, 2);
+            };
 
             const slot = server.allocate_binding(index, request.id) orelse return;
             const binding = &server.bindings[slot];
@@ -608,35 +605,17 @@ pub fn ServerType(comptime Keyboard: type, comptime Mouse: type) type {
             server.confirm(index, request.id);
         }
 
-        fn decode_keys(
-            server: *Server,
-            index: u8,
-            remote_id: u32,
-            patterns: []const protocol.Pattern,
-            count: u8,
-            keys: []Keycode,
-        ) ?u8 {
-            assert(index < client_count_max);
-            assert(server.clients[index].is_connected());
+        fn decode_keys(patterns: []const protocol.Pattern, count: u8, keys: []Keycode) ?u8 {
             assert(patterns.len <= remote.chord_keys_max);
             assert(keys.len == patterns.len);
 
-            const accepted = count > 0 and count <= patterns.len and count <= keys.len;
-
-            if (!accepted) {
-                server.reject(index, remote_id, 2);
-
-                return null;
-            }
+            if (count == 0) return null;
+            if (count > patterns.len) return null;
 
             var position: u8 = 0;
 
             while (position < count) : (position += 1) {
-                keys[position] = protocol.keycode_of(patterns[position].key) orelse {
-                    server.reject(index, remote_id, 2);
-
-                    return null;
-                };
+                keys[position] = protocol.keycode_of(patterns[position].key) orelse return null;
             }
 
             assert(position == count);
@@ -930,7 +909,7 @@ pub fn ServerType(comptime Keyboard: type, comptime Mouse: type) type {
             assert(!client.is_connected());
         }
 
-        fn confirm(server: *Server, index: u8, remote_id: u32) void {
+        fn confirm(server: *Server, index: u8, remote_id: RemoteId) void {
             assert(index < client_count_max);
 
             const payload = protocol.Bound{ .id = remote_id };
@@ -938,7 +917,7 @@ pub fn ServerType(comptime Keyboard: type, comptime Mouse: type) type {
             server.send(index, .bound, protocol.Bound, &payload);
         }
 
-        fn reject(server: *Server, index: u8, remote_id: u32, code: u32) void {
+        fn reject(server: *Server, index: u8, remote_id: RemoteId, code: u32) void {
             assert(index < client_count_max);
             assert(code >= 1);
             assert(code <= 3);

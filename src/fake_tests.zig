@@ -69,6 +69,8 @@ fn boot() !*Runtime {
 }
 
 fn runtime_open(options: platform.Options) !*Runtime {
+    assert(options.is_valid());
+
     const runtime = try testing.allocator.create(Runtime);
     errdefer testing.allocator.destroy(runtime);
 
@@ -558,14 +560,72 @@ test "clipboard round trips through the fake backend" {
     const runtime = try boot();
     defer shutdown(runtime);
 
-    var buffer: [64]u8 = undefined;
-
     try runtime.clipboard_set("nimble");
 
-    const text = try runtime.platform.clipboard.get(&buffer);
+    try testing.expectEqualStrings("nimble", runtime.platform.clipboard.store.text());
+    try testing.expect(runtime.platform.record.count_of(.clipboard_offer) == 1);
+}
 
-    try testing.expectEqualStrings("nimble", text);
-    try testing.expect(runtime.platform.record.count_of(.clipboard_set) == 1);
+const ClipboardWatcher = struct {
+    reads: u32 = 0,
+    lost: u32 = 0,
+
+    fn on_clipboard(watcher: *ClipboardWatcher, event: nimble.clipboard.Event) void {
+        switch (event) {
+            .read => |format| {
+                assert(format == .files);
+
+                watcher.reads += 1;
+            },
+            .lost => watcher.lost += 1,
+        }
+    }
+};
+
+test "a clipboard offer reports each read and the takeover through the runtime" {
+    const runtime = try boot();
+    defer shutdown(runtime);
+
+    var watcher = ClipboardWatcher{};
+
+    const files = [_][]const u8{"/tmp/ziggy.png"};
+    const offer = nimble.clipboard.Offer{ .files = &files, .history = .excluded };
+
+    try runtime.clipboard_offer(ClipboardWatcher, &watcher, &offer, ClipboardWatcher.on_clipboard);
+
+    try testing.expect(runtime.platform.clipboard.read(.files));
+    try testing.expect(runtime.platform.clipboard.read(.files));
+
+    runtime.platform.clipboard.take();
+
+    try testing.expectEqual(@as(u32, 2), watcher.reads);
+    try testing.expectEqual(@as(u32, 1), watcher.lost);
+
+    const relative = [_][]const u8{"ziggy.png"};
+
+    const refused = runtime.clipboard_offer(
+        ClipboardWatcher,
+        &watcher,
+        &.{ .files = &relative },
+        ClipboardWatcher.on_clipboard,
+    );
+
+    try testing.expectError(error.PathInvalid, refused);
+}
+
+test "the modifiers held follow the keys the fake reports down" {
+    const runtime = try boot();
+    defer shutdown(runtime);
+
+    try testing.expect(runtime.modifiers_held().flags == 0);
+
+    runtime.platform.state.set_down(.shift_left);
+
+    try testing.expect(runtime.modifiers_held().shift());
+
+    runtime.platform.state.set_up(.shift_left);
+
+    try testing.expect(runtime.modifiers_held().flags == 0);
 }
 
 test "monitor enumeration reports the scripted desktop" {

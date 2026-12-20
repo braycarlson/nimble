@@ -70,11 +70,15 @@ pub const Writer = struct {
     }
 
     pub fn put_i32(writer: *Writer, value: i32) void {
+        const start = writer.length;
+
+        defer assert(std.mem.readInt(i32, writer.buffer[start..][0..4], .little) == value);
+
         writer.put_u32(@bitCast(value));
     }
 
     pub fn put_string(writer: *Writer, text: []const u8) Error!void {
-        if (text.len + 1 > string_bytes_max) {
+        if (text.len >= string_bytes_max) {
             return Error.StringTooLong;
         }
 
@@ -147,7 +151,12 @@ pub const Reader = struct {
     }
 
     pub fn read_i32(reader: *Reader) Error!i32 {
-        return @bitCast(try reader.read_u32());
+        const offset = reader.offset;
+        const value = try reader.read_u32();
+
+        assert(reader.offset == offset + 4);
+
+        return @bitCast(value);
     }
 
     pub fn read_string(reader: *Reader) Error![]const u8 {
@@ -186,6 +195,8 @@ pub const Reader = struct {
 };
 
 pub fn pad(size: u32) u32 {
+    assert(size <= std.math.maxInt(u32) - 3);
+
     const result = (size + 3) & ~@as(u32, 3);
 
     assert(result >= size);

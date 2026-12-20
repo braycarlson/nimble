@@ -16,7 +16,7 @@ pub const interval_ms_min: u32 = 10;
 pub const interval_ms_max: u32 = 60000;
 const delay_ms_initial_default: u32 = 0;
 pub const delay_ms_initial_max: u32 = 60000;
-const count_max: u32 = 1000000;
+pub const count_max: u32 = 1000000;
 pub const CapacityError = error{RepeatsExhausted};
 
 pub const RequestError = error{

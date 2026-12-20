@@ -7,6 +7,7 @@ const response_module = @import("../../../response.zig");
 
 const assert = std.debug.assert;
 
+const Byte = u8;
 const Keycode = keycode.Keycode;
 const Response = response_module.Response;
 
@@ -197,7 +198,7 @@ comptime {
     assert(verdict_timeout_ms > 0);
 }
 
-pub fn keycode_of(raw: u8) ?Keycode {
+pub fn keycode_of(raw: Byte) ?Keycode {
     return std.enums.fromInt(Keycode, raw);
 }
 
@@ -238,7 +239,7 @@ pub fn modifiers_of(raw: u8) ?modifier.Set {
     return modifier.Set{ .flags = @intCast(raw) };
 }
 
-pub fn response_of(raw: u8) ?Response {
+pub fn response_of(raw: Byte) ?Response {
     return std.enums.fromInt(Response, raw);
 }
 

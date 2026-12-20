@@ -15,8 +15,11 @@ pub const Button = mouse_event.MouseEvent.Button;
 
 pub const scroll_clicks_max: u32 = 32;
 
+const axis_range: i64 = @as(i64, uinput.tablet_axis_max) + 1;
+
 comptime {
     assert(scroll_clicks_max > 0);
+    assert(axis_range > 1);
 }
 
 fn code_of(button: Button) u16 {
@@ -67,20 +70,50 @@ pub fn move_relative(out: *Device, monitor: *Monitor, offset: Position) bool {
         return false;
     }
 
-    out.move_relative(offset.x, offset.y) catch return false;
+    out.move_relative(offset) catch return false;
 
     const current = monitor.get_cursor_position();
 
-    monitor.set_cursor_position(.{ .x = current.x + offset.x, .y = current.y + offset.y });
+    monitor.set_cursor_position(.{ .x = current.x +| offset.x, .y = current.y +| offset.y });
 
     return true;
 }
 
-pub fn move_to(out: *Device, monitor: *Monitor, position: Position) bool {
-    const current = monitor.get_cursor_position();
-    const offset = Position{ .x = position.x - current.x, .y = position.y - current.y };
+pub fn move_to(tablet: *Device, monitor: *Monitor, position: Position) bool {
+    if (!tablet.is_open()) {
+        return false;
+    }
 
-    return move_relative(out, monitor, offset);
+    const extent = monitor.extent() orelse return false;
+
+    const target = Position{
+        .x = std.math.clamp(position.x, extent.left, extent.right - 1),
+        .y = std.math.clamp(position.y, extent.top, extent.bottom - 1),
+    };
+
+    const x = axis_of(target.x, extent.left, extent.right);
+    const y = axis_of(target.y, extent.top, extent.bottom);
+
+    tablet.move_absolute(x, y) catch return false;
+
+    monitor.set_cursor_position(target);
+
+    return true;
+}
+
+fn axis_of(coordinate: i32, low: i32, high: i32) i32 {
+    assert(low < high);
+    assert(coordinate >= low);
+    assert(coordinate < high);
+
+    const span: i64 = @as(i64, high) - low;
+    const offset: i64 = @as(i64, coordinate) - low;
+    const value = @min(@divFloor(offset * axis_range + span - 1, span), axis_range - 1);
+
+    assert(value >= 0);
+    assert(value <= uinput.tablet_axis_max);
+
+    return @intCast(value);
 }
 
 pub fn scroll_up(out: *Device, clicks: u32) bool {
@@ -135,7 +168,7 @@ pub fn scroll_right(out: *Device, clicks: u32) bool {
     return true;
 }
 
-pub fn get_position(monitor: *const Monitor) Position {
+pub fn get_position(monitor: *Monitor) Position {
     return monitor.get_cursor_position();
 }
 
@@ -157,4 +190,35 @@ test "synthesis is inert until the runtime opens its device" {
     try testing.expect(!click(&out, .left));
     try testing.expect(!move_relative(&out, &monitor, .{ .x = 5, .y = 5 }));
     try testing.expect(!scroll_up(&out, 1));
+}
+
+test "an absolute move is refused while the tablet is closed" {
+    var tablet = Device{ .kind = .tablet };
+    var monitor = Monitor{};
+
+    const target: Position = .{ .x = std.math.maxInt(i32), .y = std.math.minInt(i32) };
+
+    try testing.expect(!move_to(&tablet, &monitor, target));
+    try testing.expect(monitor.get_cursor_position().eql(.zero));
+}
+
+fn libinput_transform(value: i32, span: i64) i64 {
+    assert(value >= 0);
+    assert(span > 0);
+
+    return @divFloor(@as(i64, value) * span, axis_range);
+}
+
+test axis_of {
+    const spans = [_]i32{ 1, 2, 3, 640, 1366, 1920, 2560, 3840, 7680, 65536 };
+
+    for (spans) |span| {
+        var coordinate: i32 = 0;
+
+        while (coordinate < span) : (coordinate += 1) {
+            const value = axis_of(coordinate - 500, -500, span - 500);
+
+            try testing.expectEqual(@as(i64, coordinate), libinput_transform(value, span));
+        }
+    }
 }

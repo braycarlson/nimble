@@ -1,0 +1,11 @@
+[project]
+site_name = "nimble"
+site_description = "An input automation toolkit for Windows and Linux."
+site_url = "https://braycarlson.github.io/nimble/"
+repo_name = "braycarlson/nimble"
+repo_url = "https://github.com/braycarlson/nimble"
+copyright = "Copyright (c) 2026 Brayden Carlson"
+dev_addr = "localhost:7603"
+
+[project.theme]
+favicon = "assets/nimble-icon-mono-on-light.svg"

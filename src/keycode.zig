@@ -2,6 +2,8 @@ const std = @import("std");
 
 const assert = std.debug.assert;
 
+const Byte = u8;
+
 pub const Keycode = enum(u8) {
     silent,
     a,
@@ -149,8 +151,9 @@ pub const Keycode = enum(u8) {
     print,
     select,
     sleep,
+    unidentified,
 
-    pub fn from_char(character: u8) ?Keycode {
+    pub fn from_char(character: Byte) ?Keycode {
         const upper = std.ascii.toUpper(character);
 
         return switch (upper) {
@@ -167,6 +170,8 @@ pub const Keycode = enum(u8) {
     }
 
     pub fn from_string(text: []const u8) ?Keycode {
+        if (text.len == 0) return null;
+
         if (text.len == 1) {
             return from_char(text[0]);
         }
@@ -263,6 +268,7 @@ pub const Keycode = enum(u8) {
             .f24 => "F24",
             .num_lock => "NumLock",
             .scroll_lock => "ScrollLock",
+            .unidentified => "Unidentified",
             else => null,
         };
 
@@ -573,6 +579,13 @@ test "every name in the map round trips back to a label" {
     for (name_map.values()) |code| {
         try testing.expect(code.to_name() != null);
     }
+}
+
+test "the nameless keycodes show a label but never parse into a binding" {
+    try testing.expectEqualStrings("Unidentified", Keycode.unidentified.to_name().?);
+    try testing.expect(Keycode.from_string("Unidentified") == null);
+    try testing.expect(Keycode.from_string("unidentified") == null);
+    try testing.expect(Keycode.from_string("silent") == null);
 }
 
 test "a keycode name round trips through from_name" {

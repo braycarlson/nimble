@@ -4,6 +4,7 @@ const core = @import("../../keycode.zig");
 
 const assert = std.debug.assert;
 
+const Byte = u8;
 const Keycode = core.Keycode;
 
 pub const value_min: u8 = 1;
@@ -150,17 +151,19 @@ const pairs = [_]Pair{
 };
 
 const generic_pairs = [_]Pair{ .{ .shift, 42 }, .{ .control, 29 }, .{ .alt, 56 } };
+const alias_pairs = [_]Pair{.{ .enter, 96 }};
 const forward = build_forward();
 const reverse = build_reverse();
 
 comptime {
     assert(pairs.len > 0);
     assert(generic_pairs.len == 3);
+    assert(alias_pairs.len == 1);
     assert(value_min < value_max);
     assert_round_trip();
 }
 
-pub fn from_native(key_code: u8) ?Keycode {
+pub fn from_native(key_code: Byte) ?Keycode {
     return forward[key_code];
 }
 
@@ -181,7 +184,21 @@ fn build_forward() [table_size]?Keycode {
         result[pair[1]] = pair[0];
     }
 
+    for (alias_pairs) |pair| {
+        assert(result[pair[1]] == null);
+
+        result[pair[1]] = pair[0];
+    }
+
     return result;
+}
+
+pub fn is_alias(key_code: u8) bool {
+    for (alias_pairs) |pair| {
+        if (pair[1] == key_code) return true;
+    }
+
+    return false;
 }
 
 fn build_reverse() [table_size]?u8 {
@@ -223,7 +240,8 @@ fn assert_round_trip() void {
         const mapped = from_native(key_code) orelse continue;
         const back = to_native(mapped) orelse unreachable;
 
-        assert(back == key_code);
+        assert(from_native(back) == mapped);
+        if (!is_alias(key_code)) assert(back == key_code);
     }
 }
 
@@ -236,8 +254,19 @@ test "every mapped Linux key code round trips" {
         const mapped = from_native(@intCast(key_code)) orelse continue;
         const back = to_native(mapped) orelse return error.MissingReverseMapping;
 
-        try testing.expectEqual(@as(u8, @intCast(key_code)), back);
+        try testing.expectEqual(mapped, from_native(back).?);
+
+        if (!is_alias(@intCast(key_code))) {
+            try testing.expectEqual(@as(u8, @intCast(key_code)), back);
+        }
     }
+}
+
+test "the keypad enter reaches hooks as enter and synthesizes as the main enter" {
+    try testing.expectEqual(Keycode.enter, from_native(96).?);
+    try testing.expectEqual(@as(u8, 28), to_native(.enter).?);
+    try testing.expect(is_alias(96));
+    try testing.expect(!is_alias(28));
 }
 
 test "generic modifiers synthesize onto the left physical key" {

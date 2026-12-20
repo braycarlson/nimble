@@ -4,16 +4,18 @@ const platform = @import("platform.zig");
 
 const assert = std.debug.assert;
 
+const Milliseconds = u32;
+
 pub const timeout_ms_max: u32 = std.math.maxInt(i32);
 
-pub fn poll(comptime Platform: type, backend: *Platform, timeout_ms: u32) bool {
+pub fn poll(comptime Platform: type, backend: *Platform, timeout_ms: Milliseconds) bool {
     const clamped = timeout_clamp(timeout_ms);
     assert(clamped <= timeout_ms_max);
 
     return backend.loop_poll(clamped);
 }
 
-fn timeout_clamp(timeout_ms: u32) u32 {
+fn timeout_clamp(timeout_ms: Milliseconds) u32 {
     const result = @min(timeout_ms, timeout_ms_max);
     assert(result <= timeout_ms_max);
 

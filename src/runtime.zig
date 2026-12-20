@@ -16,6 +16,7 @@ const response_module = @import("response.zig");
 const simulate_key = @import("simulate.zig").key;
 const simulate_mouse = @import("simulate.zig").mouse;
 const simulate_text = @import("simulate.zig").text;
+const state = @import("state.zig");
 const time = @import("time.zig");
 
 const assert = std.debug.assert;
@@ -23,11 +24,13 @@ const assert = std.debug.assert;
 const Button = mouse_event.MouseEvent.Button;
 const KeyboardCapacity = keyboard_module.KeyboardCapacity;
 const Keycode = keycode.Keycode;
+const Milliseconds = u32;
 const Modifier = modifier.Set;
 const Monitor = monitor_module.Monitor;
 const MouseCapacity = mouse_module.MouseCapacity;
 const Position = position_module.Position;
 const Response = response_module.Response;
+const Text = []const u8;
 
 pub const Mode = platform.Mode;
 pub const Options = platform.Options;
@@ -41,7 +44,6 @@ pub const PlatformError = error{
 };
 
 pub const RequestError = error{
-    DisplayInvalid,
     RuntimeOpen,
 };
 
@@ -145,7 +147,7 @@ pub fn RuntimeType(comptime Platform: type) type {
             loop.run(Platform, &runtime.platform);
         }
 
-        pub fn poll(runtime: *Runtime, timeout_ms: u32) bool {
+        pub fn poll(runtime: *Runtime, timeout_ms: Milliseconds) bool {
             return loop.poll(Platform, &runtime.platform, timeout_ms);
         }
 
@@ -179,6 +181,14 @@ pub fn RuntimeType(comptime Platform: type) type {
 
         pub fn key_up(runtime: *Runtime, value: Keycode) bool {
             return simulate_key.up(Platform, &runtime.platform, value);
+        }
+
+        pub fn modifiers_held(runtime: *const Runtime) Modifier {
+            const held = state.modifiers_held(Platform, &runtime.platform);
+
+            assert(held.flags <= modifier.flag_all);
+
+            return held;
         }
 
         pub fn mouse_button_down(runtime: *Runtime, button: Button) bool {
@@ -233,16 +243,26 @@ pub fn RuntimeType(comptime Platform: type) type {
             return simulate_mouse.scroll_up(Platform, &runtime.platform, clicks);
         }
 
-        pub fn text_send(runtime: *Runtime, text: []const u8) TextError!u32 {
+        pub fn text_send(runtime: *Runtime, text: Text) TextError!u32 {
             return simulate_text.send(Platform, &runtime.platform, text);
         }
 
         pub fn text_send_with_delay(
             runtime: *Runtime,
-            text: []const u8,
-            delay_ms: u32,
+            text: Text,
+            delay_ms: Milliseconds,
         ) TextError!u32 {
             return simulate_text.send_with_delay(Platform, &runtime.platform, text, delay_ms);
+        }
+
+        pub fn clipboard_offer(
+            runtime: *Runtime,
+            comptime Owner: type,
+            owner: *Owner,
+            offer: *const clipboard.Offer,
+            comptime callback: fn (*Owner, clipboard.Event) void,
+        ) ClipboardError!void {
+            return clipboard.offer(Platform, &runtime.platform, Owner, owner, offer, callback);
         }
 
         pub fn clipboard_paste(runtime: *Runtime) bool {
@@ -288,6 +308,8 @@ const testing = std.testing;
 const FakeRuntime = RuntimeType(platform.Fake);
 
 fn runtime_create(options: Options) !*FakeRuntime {
+    assert(options.is_valid());
+
     const runtime = try testing.allocator.create(FakeRuntime);
     errdefer testing.allocator.destroy(runtime);
 
@@ -316,7 +338,7 @@ test Options {
     try testing.expectEqual(Mode.observe, defaults.mode);
     try testing.expect(defaults.synthesis);
     try testing.expect(defaults.rescue);
-    try testing.expect(defaults.wayland_display == null);
+    try testing.expect(defaults.environ.block.isEmpty());
     try testing.expect(defaults.is_valid());
 }
 

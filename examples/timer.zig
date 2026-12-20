@@ -1,10 +1,14 @@
 const std = @import("std");
 const nimble = @import("nimble");
+
+const assert = std.debug.assert;
 const Keyboard = nimble.KeyboardType(.{ .binding_count_max = 5, .timer_count_max = 2 });
 const Key = nimble.Key;
 const Response = nimble.Response;
 
 fn report(label: []const u8, err: anyerror) void {
+    assert(label.len > 0);
+
     std.debug.print("{s} failed: {s}\n", .{ label, @errorName(err) });
 }
 

@@ -206,7 +206,7 @@ pub const Input = extern struct {
     }
 };
 
-fn to_normalized(value: i32, screen_size: i32) i32 {
+fn to_normalized(value: win32.LONG, screen_size: win32.LONG) i32 {
     if (screen_size < 1) {
         return 0;
     }

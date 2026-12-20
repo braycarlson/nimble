@@ -53,6 +53,9 @@ pub const Entry = struct {
         comptime Platform: type,
         backend: ?*const Platform,
     ) bool {
+        const filtered = entry.base.filter.is_active();
+        if (filtered) assert(backend != null);
+
         return entry.base.matches_filter(Platform, backend);
     }
 };
@@ -192,9 +195,7 @@ pub fn MouseRegistryType(comptime Platform: type, comptime capacity: u32) type {
     };
 }
 
-fn make_test_mouse(kind: MouseKind, x: i32, y: i32) MouseEvent {
-    const position: Position = .{ .x = x, .y = y };
-
+fn make_test_mouse(kind: MouseKind, position: Position) MouseEvent {
     if (kind == .move) {
         return MouseEvent.from_motion(.{ .position = position }, .{});
     }
@@ -395,30 +396,30 @@ test "is_up holds only for the release kinds" {
 }
 
 test "a mouse event is valid" {
-    const mouse = make_test_mouse(.left_down, 100, 200);
+    const mouse = make_test_mouse(.left_down, .{ .x = 100, .y = 200 });
 
     try std.testing.expect(mouse.is_valid());
 }
 
 test "a mouse event reads is_button from its kind" {
-    const button_mouse = make_test_mouse(.left_down, 0, 0);
-    const move_mouse = make_test_mouse(.move, 0, 0);
+    const button_mouse = make_test_mouse(.left_down, .zero);
+    const move_mouse = make_test_mouse(.move, .zero);
 
     try std.testing.expect(button_mouse.is_button());
     try std.testing.expect(!move_mouse.is_button());
 }
 
 test "a mouse event reads is_down from its kind" {
-    const down_mouse = make_test_mouse(.left_down, 0, 0);
-    const up_mouse = make_test_mouse(.left_up, 0, 0);
+    const down_mouse = make_test_mouse(.left_down, .zero);
+    const up_mouse = make_test_mouse(.left_up, .zero);
 
     try std.testing.expect(down_mouse.is_down());
     try std.testing.expect(!up_mouse.is_down());
 }
 
 test "a mouse event reads is_up from its kind" {
-    const up_mouse = make_test_mouse(.left_up, 0, 0);
-    const down_mouse = make_test_mouse(.left_down, 0, 0);
+    const up_mouse = make_test_mouse(.left_up, .zero);
+    const down_mouse = make_test_mouse(.left_down, .zero);
 
     try std.testing.expect(up_mouse.is_up());
     try std.testing.expect(!down_mouse.is_up());

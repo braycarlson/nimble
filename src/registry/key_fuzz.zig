@@ -352,6 +352,8 @@ fn check_invocation(
     modifiers: modifier.Set,
     invocations_before: u32,
 ) void {
+    assert((result != null) == expected);
+
     const expected_delta: u32 = @intFromBool(expected);
 
     assert(context.invocations == invocations_before + expected_delta);

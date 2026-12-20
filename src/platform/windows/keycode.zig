@@ -4,6 +4,7 @@ const core = @import("../../keycode.zig");
 
 const assert = std.debug.assert;
 
+const Byte = u8;
 const Keycode = core.Keycode;
 
 pub const value_min: u8 = 0x01;
@@ -159,6 +160,7 @@ const pairs = [_]Pair{
     .{ .sleep, 0x5F },
 };
 
+const unmapped = [_]Keycode{ .silent, .super, .unidentified };
 const forward = build_forward();
 const reverse = build_reverse();
 
@@ -166,11 +168,11 @@ comptime {
     assert(value_min == 0x01);
     assert(value_max == 0xFE);
     assert(value_dummy > value_max);
-    assert(pairs.len == core.count - 2);
+    assert(pairs.len == core.count - unmapped.len);
     assert_round_trip();
 }
 
-pub fn from_native(native: u8) ?Keycode {
+pub fn from_native(native: Byte) ?Keycode {
     return forward[native];
 }
 
@@ -260,12 +262,12 @@ test "named keys map to their documented virtual keys" {
 test "codes without a Windows analogue stay unmapped" {
     try testing.expect(to_native(.silent) == null);
     try testing.expect(to_native(.super) == null);
+    try testing.expect(to_native(.unidentified) == null);
 }
 
 test "every other keycode has a virtual key" {
     for (std.enums.values(Keycode)) |code| {
-        if (code == .silent) continue;
-        if (code == .super) continue;
+        if (std.mem.findScalar(Keycode, &unmapped, code) != null) continue;
 
         try testing.expect(to_native(code) != null);
     }
