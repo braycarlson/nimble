@@ -584,11 +584,13 @@ test "the file list encodes each path and a closing terminator" {
 
     const written = encode_paths(store, &target);
 
-    try testing.expectEqual(@as(usize, 9 + 11 + 1), written);
+    try testing.expectEqual(@as(usize, 9 + 12 + 1), written);
     try testing.expectEqual(@as(u16, 'C'), target[0]);
     try testing.expectEqual(@as(u16, 0), target[8]);
     try testing.expectEqual(@as(u16, 0xE9), target[15]);
     try testing.expectEqual(@as(u16, 0), target[20]);
+    try testing.expectEqual(@as(u16, 0), target[21]);
+    try testing.expectEqual(@as(u16, 0xFFFF), target[22]);
 }
 
 test "a delivery reports reads and stops at a loss" {

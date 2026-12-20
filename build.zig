@@ -55,7 +55,7 @@ pub fn build(builder: *std.Build) void {
     });
 
     if (target.result.os.tag == .windows) {
-        nimble.linkSystemLibrary("user32", .{});
+        nimble.linkSystemLibrary("user32", .{ .use_pkg_config = .no });
     }
 
     add_format(builder, &steps);
@@ -388,9 +388,9 @@ fn add_example_directory(
         });
 
         if (target.result.os.tag == .windows) {
-            module.linkSystemLibrary("user32", .{});
-            module.linkSystemLibrary("gdi32", .{});
-            module.linkSystemLibrary("shell32", .{});
+            module.linkSystemLibrary("user32", .{ .use_pkg_config = .no });
+            module.linkSystemLibrary("gdi32", .{ .use_pkg_config = .no });
+            module.linkSystemLibrary("shell32", .{ .use_pkg_config = .no });
         }
 
         const exe = builder.addExecutable(.{ .name = name, .root_module = module });
@@ -447,7 +447,7 @@ fn library_module(
     });
 
     if (target.result.os.tag == .windows) {
-        module.linkSystemLibrary("user32", .{});
+        module.linkSystemLibrary("user32", .{ .use_pkg_config = .no });
     }
 
     return module;
